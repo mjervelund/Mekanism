@@ -1,6 +1,7 @@
 package mekanism.common.tile.prefab;
 
 import java.util.HashSet;
+import java.util.Set;
 import java.util.UUID;
 import mekanism.api.IConfigurable;
 import mekanism.api.IContentsListener;
@@ -67,6 +68,13 @@ public abstract class TileEntityMultiblock<T extends MultiblockData> extends Til
 
     // start at 100 to make sure we run the animation
     private long unformedTicks = 5L * SharedConstants.TICKS_PER_SECOND;
+
+    /// The multiblock locations set {@link #structureSides} was computed for. Formation assigns a new set to each
+    /// multiblock and never changes it afterwards, so identity tells whether the cached bits are still valid.
+    @Nullable
+    private Set<BlockPos> structureSidesFor;
+    /// Bit {@code 1 << side.ordinal()} is set when the neighbour on that side is part of the multiblock.
+    private int structureSides;
 
     public TileEntityMultiblock(Holder<Block> blockProvider, BlockPos pos, BlockState state) {
         super(blockProvider, pos, state);
@@ -375,8 +383,21 @@ public abstract class TileEntityMultiblock<T extends MultiblockData> extends Til
     @Nullable
     @Override
     public IHeatHandler getAdjacent(Direction side) {
-        BlockPos relativePos = getBlockPos().relative(side);
-        if (getMultiblock().locations.contains(relativePos)) {
+        //Called for every side of every casing each tick (simulateAdjacent), so remember which neighbours belong to the
+        // structure instead of looking up a new BlockPos in the locations set each time
+        Set<BlockPos> locations = getMultiblock().locations;
+        if (locations != structureSidesFor) {
+            int sides = 0;
+            BlockPos pos = getBlockPos();
+            for (Direction direction : EnumUtils.DIRECTIONS) {
+                if (locations.contains(pos.relative(direction))) {
+                    sides |= 1 << direction.ordinal();
+                }
+            }
+            structureSides = sides;
+            structureSidesFor = locations;
+        }
+        if ((structureSides & (1 << side.ordinal())) != 0) {
             return null;
         }
         return super.getAdjacent(side);
