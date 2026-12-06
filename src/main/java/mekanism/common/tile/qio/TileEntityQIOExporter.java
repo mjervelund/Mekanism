@@ -5,6 +5,7 @@ import it.unimi.dsi.fastutil.objects.Object2LongMap;
 import it.unimi.dsi.fastutil.objects.Object2LongOpenHashMap;
 import java.util.Collection;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Map.Entry;
 import java.util.Set;
@@ -65,7 +66,8 @@ public class TileEntityQIOExporter extends TileEntityQIOFilterHandler implements
     private static final EfficientEjector<Object2LongMap.Entry<ItemResource>> FILTER_EJECTOR = new EfficientEjector<>(Entry::getKey, Object2LongMap.Entry::getLongValue,
           (exporter, freq) -> exporter.getFilterEjectMap(freq).object2LongEntrySet());
     private static final EfficientEjector<Map.Entry<ItemResource, QIOItemTypeData>> FILTERLESS_EJECTOR = new EfficientEjector<>(Entry::getKey,
-          e -> e.getValue().getCount(), (_, freq) -> freq.getItemDataMap().entrySet());
+          //Note: Copy the entries, as committing a removal that empties a type removes it from the frequency's item map while we are still iterating it
+          e -> e.getValue().getCount(), (_, freq) -> List.copyOf(freq.getItemDataMap().entrySet()));
     private static final int MAX_DELAY = MekanismUtils.TICKS_PER_HALF_SECOND;
     private static final boolean DEFAULT_EXPORT_WITHOUT_FILTER = false;
     private static final boolean DEFAULT_RR = false;
@@ -294,7 +296,8 @@ public class TileEntityQIOExporter extends TileEntityQIOFilterHandler implements
     /// type, but not attempt every item in the frequency each operation.
     ///
     /// Abstracting us away from the item map (using the type/count suppliers) allows us to interface directly with the entries of the QIO's item data map when running a
-    /// filterless ejection, rather than recreating the whole map each ejection operation.
+    /// filterless ejection, rather than recreating the whole map each ejection operation. The filterless ejection iterates a shallow copy of the entries, since
+    /// committing a removal that empties a type removes its entry from the frequency's item map.
     ///
     /// Complexity: `O(k * s)`, where `k` is our max eject attempts constant and `s` is the size of the inventory.
     private record EfficientEjector<T>(Function<T, ItemResource> typeSupplier, ToLongFunction<T> countSupplier,
