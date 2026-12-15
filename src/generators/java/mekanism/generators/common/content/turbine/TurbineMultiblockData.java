@@ -151,16 +151,19 @@ public class TurbineMultiblockData extends MultiblockData {
                 double rate = Math.min(Math.min(stored, origRate), (energyNeeded / energyMultiplier) * steamDivisor) * proportion;
                 int amountGenerated = MathUtils.clampToInt(energyMultiplier * (rate / steamDivisor));
                 if (rate > Mth.EPSILON && amountGenerated > 0) {
-                    flow = MathUtils.clampToInt(rate);
-                    flowRate = rate / origRate;
+                    int toFlow = MathUtils.clampToInt(rate);
                     try (Transaction transaction = Transaction.openRoot()) {
                         //TODO - 26.3: Re-evaluate these checks and the above math
                         if (energyContainer.insert(amountGenerated, transaction, AutomationType.INTERNAL) == amountGenerated &&
-                            chemicalTank.extract(chemicalTank.resource(), flow, transaction, AutomationType.INTERNAL) == flow) {
-                            int waterProduced = Math.min(flow, condensers * MekanismGeneratorsConfig.generators.condenserRate.get());
-                            if (ventTank.insert(FluidResource.of(Fluids.WATER), waterProduced, transaction, AutomationType.INTERNAL) == waterProduced) {
-                                transaction.commit();
-                            }
+                            chemicalTank.extract(chemicalTank.resource(), toFlow, transaction, AutomationType.INTERNAL) == toFlow) {
+                            //Condensed water that does not fit in the vent tank is lost (before 26.3 the vent tank was overwritten each tick). Requiring
+                            // room for all of it stalled the turbine whenever its water could not leave, e.g. a closed loop whose boiler is full.
+                            int waterProduced = Math.min(toFlow, condensers * MekanismGeneratorsConfig.generators.condenserRate.get());
+                            ventTank.insert(FluidResource.of(Fluids.WATER), waterProduced, transaction, AutomationType.INTERNAL);
+                            transaction.commit();
+                            //Only report the flow that was actually turned into energy
+                            flow = toFlow;
+                            flowRate = rate / origRate;
                         }
                     }
                 }
