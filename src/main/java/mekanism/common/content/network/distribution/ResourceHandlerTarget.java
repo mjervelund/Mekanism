@@ -2,6 +2,7 @@ package mekanism.common.content.network.distribution;
 
 import com.google.common.primitives.Ints;
 import java.util.Collection;
+import mekanism.common.capabilities.proxy.ProxyResourceHandler;
 import mekanism.common.lib.distribution.Target;
 import net.neoforged.neoforge.transfer.ResourceHandler;
 import net.neoforged.neoforge.transfer.resource.Resource;
@@ -15,6 +16,11 @@ public class ResourceHandlerTarget<RESOURCE extends Resource> extends Target<Res
 
     public ResourceHandlerTarget(int expectedSize) {
         super(expectedSize);
+    }
+
+    @Override
+    protected long getAcceptLimit(ResourceHandler<RESOURCE> handler, RESOURCE resource) {
+        return ProxyResourceHandler.getInsertLimit(handler, resource);
     }
 
     @Override

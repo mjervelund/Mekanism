@@ -19,7 +19,7 @@ public class EnergyHandlerTarget extends Target<EnergyHandler, @Nullable Void> {
     }
 
     @Override
-    protected long getAcceptLimit(EnergyHandler handler) {
+    protected long getAcceptLimit(EnergyHandler handler, @Nullable Void unused) {
         return handler instanceof ProxyEnergyHandler proxy ? proxy.getInsertLimit() : Long.MAX_VALUE;
     }
 

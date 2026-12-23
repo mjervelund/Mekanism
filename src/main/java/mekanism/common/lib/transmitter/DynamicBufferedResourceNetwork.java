@@ -17,6 +17,7 @@ import mekanism.api.resource.IResourceContainer;
 import mekanism.api.resource.LargeResourceStack;
 import mekanism.common.Mekanism;
 import mekanism.common.MekanismLang;
+import mekanism.common.capabilities.proxy.ProxyResourceHandler;
 import mekanism.common.component.containers.type.ResourceContainerType;
 import mekanism.common.content.network.distribution.ResourceTransmitterSaveTarget;
 import mekanism.common.content.network.transmitter.BufferedResourceTransmitter;
@@ -218,32 +219,29 @@ public abstract class DynamicBufferedResourceNetwork<RESOURCE extends Resource, 
     }
 
     protected void tickEmit() {
+        prevTransferAmount = 0;
         if (container.isEmpty()) {
-            prevTransferAmount = 0;
-        } else {
-            try (Transaction transaction = Transaction.openRoot()) {
-                long current = container.amountAsLong();
-                prevTransferAmount = tickEmit(container.resource(), current, transaction);
-                container.setContents(container.resource(), current - prevTransferAmount, transaction);
-                transaction.commit();
-            }
+            return;
         }
-    }
-
-    private long tickEmit(RESOURCE typeToSend, long amountToSend, TransactionContext transaction) {
+        RESOURCE typeToSend = container.resource();
         for (Map<Direction, ResourceHandler<RESOURCE>> acceptors : acceptorCache.getAcceptorValues()) {
-            //Note: We add the target regardless of if we can insert into it, as it skips the extra check,
-            // and sendToAcceptors needs to calculate if the target can accept anyway
+            //Note: We only skip targets that are known to be full, as that is cheap to check and most machines are full most of the time; sendToAcceptors
+            // needs to calculate if the other ones can accept anyway
             //Note: Plain loop instead of addAll, as addAll allocates an array copy of the values
             for (ResourceHandler<RESOURCE> acceptor : acceptors.values()) {
-                emitTargets.add(acceptor);
+                if (ProxyResourceHandler.getInsertLimit(acceptor, typeToSend) > 0) {
+                    emitTargets.add(acceptor);
+                }
             }
         }
         if (emitTargets.isEmpty()) {
-            return 0;
+            return;
         }
-        try {
-            return ResourceUtils.emit(emitTargets, typeToSend, amountToSend, transaction);
+        try (Transaction transaction = Transaction.openRoot()) {
+            long current = container.amountAsLong();
+            prevTransferAmount = ResourceUtils.emit(emitTargets, typeToSend, current, transaction);
+            container.setContents(typeToSend, current - prevTransferAmount, transaction);
+            transaction.commit();
         } finally {
             //Don't keep references to the handlers around until the next tick
             emitTargets.clear();

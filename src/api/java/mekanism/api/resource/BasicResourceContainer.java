@@ -133,6 +133,22 @@ public abstract class BasicResourceContainer<RESOURCE extends Resource> extends 
         return 0;
     }
 
+    /// {@return the most of the given resource that [#insert] can add right now} This only compares the resource and the stored amount, so it is a lot cheaper than
+    /// simulating an insertion, but the container may accept less, for example because the resource is not valid for it or because of its insertion rate.
+    ///
+    /// @param resource The resource to insert.
+    ///
+    /// @apiNote Does not know about subclasses that override [#insert].
+    @Range(from = 0, to = Long.MAX_VALUE)
+    public final long getInsertLimit(RESOURCE resource) {
+        LargeResourceStack<RESOURCE> stored = current;
+        if (!stored.isEmpty() && !stored.matches(resource)) {
+            return 0;
+        }
+        //Note: The empty resource skips checking if the resource is valid
+        return Math.max(0, capacityAsLong(stackHelper().empty().resource()) - stored.amount());
+    }
+
     @Override
     @Range(from = 0, to = Integer.MAX_VALUE)
     public int insert(RESOURCE resource, @Range(from = 0, to = Integer.MAX_VALUE) int amount, TransactionContext transaction, AutomationType automationType) {

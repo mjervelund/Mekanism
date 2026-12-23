@@ -1,11 +1,14 @@
 package mekanism.common.util;
 
 import com.google.common.primitives.Ints;
+import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.List;
 import java.util.function.Predicate;
 import mekanism.api.AutomationType;
 import mekanism.api.resource.IResourceContainer;
+import mekanism.common.capabilities.proxy.ProxyResourceHandler;
 import mekanism.common.content.network.distribution.ResourceHandlerTarget;
 import net.minecraft.core.Direction;
 import net.minecraft.resources.ResourceKey;
@@ -108,6 +111,11 @@ public final class ResourceUtils {
           IResourceContainer<RESOURCE> container, int maxOutput, @Nullable TransactionContext transaction) {
         if (!container.isEmpty() && maxOutput > 0 && !targets.isEmpty()) {
             RESOURCE resourceType = container.resource();
+            List<ResourceHandler<RESOURCE>> handlers = getHandlersWithSpace(targets, resourceType);
+            if (handlers.isEmpty()) {
+                //Nothing to send to, skip finding out how much we could send
+                return 0;
+            }
             int resourceAmount;
             try (Transaction simulation = Transaction.open(transaction)) {
                 resourceAmount = container.extract(resourceType, maxOutput, simulation, AutomationType.INTERNAL);
@@ -118,7 +126,7 @@ public final class ResourceUtils {
             }
             try (Transaction subTransaction = Transaction.open(transaction)) {
                 //We won't be able to extract the resource, just fail early
-                int sent = Ints.saturatedCast(emit(EmitUtils.getHandlersFromCaches(targets), resourceType, resourceAmount, subTransaction));
+                int sent = Ints.saturatedCast(emit(handlers, resourceType, resourceAmount, subTransaction));
                 if (sent > 0 && container.extract(resourceType, sent, subTransaction, AutomationType.INTERNAL) == sent) {
                     //Validate that we were able to extract the amount we sent. In theory this should always be true
                     subTransaction.commit();
@@ -127,6 +135,22 @@ public final class ResourceUtils {
             }
         }
         return 0;
+    }
+
+    /// Converts a given collection of capability caches to a list of handlers, without the ones that are known to be full.
+    private static <RESOURCE extends Resource> List<ResourceHandler<RESOURCE>> getHandlersWithSpace(
+          Collection<BlockCapabilityCache<ResourceHandler<RESOURCE>, @Nullable Direction>> targets, RESOURCE resource) {
+        List<ResourceHandler<RESOURCE>> handlers = null;
+        for (BlockCapabilityCache<ResourceHandler<RESOURCE>, @Nullable Direction> cache : targets) {
+            ResourceHandler<RESOURCE> handler = cache.getCapability();
+            if (handler != null && ProxyResourceHandler.getInsertLimit(handler, resource) > 0) {
+                if (handlers == null) {
+                    handlers = new ArrayList<>(targets.size());
+                }
+                handlers.add(handler);
+            }
+        }
+        return handlers == null ? Collections.emptyList() : handlers;
     }
 
     /// Emits a resource and splits the amount to a given collection of targets.
