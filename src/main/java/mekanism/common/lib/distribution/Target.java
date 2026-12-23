@@ -108,6 +108,13 @@ public abstract class Target<HANDLER, RESOURCE extends @Nullable Object> {
     /// @return The amount it was actually willing to accept.
     protected abstract long accept(HANDLER handler, RESOURCE resource, long amount, TransactionContext transaction);
 
+    /// {@return an upper bound for what [#accept] can return for the handler right now, or `Long.MAX_VALUE` if none is known}
+    ///
+    /// Must be cheap, as it is asked for each handler before sending. A bound within the handler's share saves the nested transaction that finds out what it accepts.
+    protected long getAcceptLimit(HANDLER handler) {
+        return Long.MAX_VALUE;
+    }
+
     /// Calculates how much each handler can take of the resource. If the amount requested is less than the amount per handler/target in splitInfo it immediately commits
     /// the sending.
     ///
@@ -117,6 +124,11 @@ public abstract class Target<HANDLER, RESOURCE extends @Nullable Object> {
     private void sendPossible(RESOURCE resource, SplitInfo splitInfo, TransactionContext transaction) {
         //TODO: If the share amount is zero so we are all remainder, can we skip the logic that requires adding it to the needed map?
         for (HANDLER entry : handlers) {
+            if (getAcceptLimit(entry) <= splitInfo.getShareAmount()) {
+                //It can't take more than its share, so there is nothing to roll back: accept without a transaction of its own
+                splitInfo.send(accept(entry, resource, splitInfo.getUnsent(), transaction), true);
+                continue;
+            }
             try (Transaction subTransaction = Transaction.open(transaction)) {
                 long amountNeeded = accept(entry, resource, splitInfo.getUnsent(), subTransaction);
                 if (amountNeeded <= splitInfo.getShareAmount()) {

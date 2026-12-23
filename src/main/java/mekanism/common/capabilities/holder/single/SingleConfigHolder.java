@@ -38,6 +38,11 @@ public class SingleConfigHolder<CONTAINER> extends ConfigHolder<@Nullable CONTAI
         return getData(side);
     }
 
+    /// {@return the one container this holder exposes, on whichever sides the configuration allows}
+    public CONTAINER getOnlyContainer() {
+        return container;
+    }
+
     @Nullable
     @Override
     protected CONTAINER defaultValue() {
