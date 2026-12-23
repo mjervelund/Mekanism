@@ -55,7 +55,8 @@ public class TileEntityBoilerCasing extends TileEntityMultiblock<BoilerMultibloc
     @Override
     protected boolean onUpdateServer(ServerLevel level, BoilerMultiblockData multiblock) {
         boolean needsPacket = super.onUpdateServer(level, multiblock);
-        if (multiblock.isFormed()) {
+        //Most casings have no heat handler next to them, don't open a transaction for those
+        if (multiblock.isFormed() && hasAdjacentHeatHandler()) {
             try (Transaction transaction = Transaction.openRoot()) {
                 simulateAdjacent(transaction);
                 transaction.commit();
