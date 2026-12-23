@@ -383,8 +383,31 @@ public abstract class TileEntityMultiblock<T extends MultiblockData> extends Til
     @Nullable
     @Override
     public IHeatHandler getAdjacent(Direction side) {
-        //Called for every side of every casing each tick (simulateAdjacent), so remember which neighbours belong to the
-        // structure instead of looking up a new BlockPos in the locations set each time
+        if ((getStructureSides() & (1 << side.ordinal())) != 0) {
+            return null;
+        }
+        return super.getAdjacent(side);
+    }
+
+    /// {@return whether there is a heat handler next to this block that is not part of the multiblock, so that [#simulateAdjacent] has something to do}
+    protected boolean hasAdjacentHeatHandler() {
+        if (!canHandleHeat()) {
+            //For example the evaporation controller
+            return false;
+        }
+        int structureSides = getStructureSides();
+        for (Direction side : EnumUtils.DIRECTIONS) {
+            if ((structureSides & (1 << side.ordinal())) == 0 && super.getAdjacent(side) != null) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /// {@return bit mask by [Direction#ordinal()] of the sides on which the neighbour belongs to the multiblock}
+    private int getStructureSides() {
+        //Called for every casing each tick, so remember which neighbours belong to the structure instead of looking up
+        // a new BlockPos in the locations set each time
         Set<BlockPos> locations = getMultiblock().locations;
         if (locations != structureSidesFor) {
             int sides = 0;
@@ -397,10 +420,7 @@ public abstract class TileEntityMultiblock<T extends MultiblockData> extends Til
             structureSides = sides;
             structureSidesFor = locations;
         }
-        if ((structureSides & (1 << side.ordinal())) != 0) {
-            return null;
-        }
-        return super.getAdjacent(side);
+        return structureSides;
     }
 
     //Methods relating to IComputerTile
