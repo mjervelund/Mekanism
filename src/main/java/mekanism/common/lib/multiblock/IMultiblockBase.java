@@ -40,6 +40,10 @@ public interface IMultiblockBase extends ITileWrapper {
         return structure;
     }
 
+    /// Makes this node tick again if it stopped ticking because it had nothing to do. Called when its structure changes.
+    default void wakeNode() {
+    }
+
     //Not that great a name, but is used for when we go from one formed multiblock directly to another formed multiblock
     // this allows resetting some information that normally would then get reset when going to unformed and then formed again
     default void resetForFormed() {

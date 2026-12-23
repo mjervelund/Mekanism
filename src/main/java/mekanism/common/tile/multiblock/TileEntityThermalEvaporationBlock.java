@@ -60,6 +60,12 @@ public class TileEntityThermalEvaporationBlock extends TileEntityMultiblock<Evap
     }
 
     @Override
+    protected boolean canSleepWhileFormed(EvaporationMultiblockData multiblock) {
+        //Subclasses (controller, valve) do more in their tick; the heat handlers next to us wake us when they appear
+        return getClass() == TileEntityThermalEvaporationBlock.class && !hasAdjacentHeatHandler();
+    }
+
+    @Override
     protected boolean onUpdateServer(ServerLevel level, EvaporationMultiblockData multiblock) {
         boolean packet = super.onUpdateServer(level, multiblock);
         //Most casings have no heat handler next to them, don't open a transaction for those

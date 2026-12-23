@@ -43,6 +43,9 @@ public class Structure {
     private long updateTimestamp;
     private boolean didUpdate;
 
+    /// Whether a node may have gone to sleep since the last [#wakeNodes()], so that waking is free for structures without sleeping nodes.
+    private boolean hasSleepingNodes;
+
     @Nullable
     private MultiblockData multiblockData;
     @Nullable
@@ -85,6 +88,7 @@ public class Structure {
             for (IMultiblockBase node : this.nodes.values()) {
                 node.resetForFormed();
             }
+            wakeNodes();
         }
     }
 
@@ -115,9 +119,30 @@ public class Structure {
         return planeMap.computeIfAbsent(axis, k -> new Int2ObjectRBTreeMap<>());
     }
 
+    /// {@return `true` if a node has to tick for this structure: to run a pending update, or to validate it}
+    public boolean needsNodeTick(Level level) {
+        return !valid || !didUpdate && updateTimestamp >= level.getGameTime() - 1;
+    }
+
+    /// Called by a node that stops ticking while it has nothing to do, see [IMultiblockBase#wakeNode()].
+    public void markNodeSleeping() {
+        hasSleepingNodes = true;
+    }
+
+    /// Every change to this structure or its multiblock is noticed by its nodes in their own tick, so make sure they tick again.
+    private void wakeNodes() {
+        if (hasSleepingNodes) {
+            hasSleepingNodes = false;
+            for (IMultiblockBase node : nodes.values()) {
+                node.wakeNode();
+            }
+        }
+    }
+
     public void markForUpdate(LevelAccessor world, boolean invalidate) {
         updateTimestamp = world.getGameTime();
         didUpdate = false;
+        wakeNodes();
         if (invalidate) {
             invalidate(world);
         } else {
@@ -129,6 +154,7 @@ public class Structure {
         //Pretend it got marked for update last tick so that when we call tick it will update
         updateTimestamp = level.getGameTime() - 1;
         didUpdate = false;
+        wakeNodes();
         invalidate(level);
         tick(level, tile, tryValidate);
     }
@@ -236,12 +262,14 @@ public class Structure {
     public void invalidate(LevelReader world) {
         removeMultiblock(world);
         valid = false;
+        wakeNodes();
     }
 
     public void removeMultiblock(LevelReader world) {
         if (multiblockData != null) {
             multiblockData.remove(world, this);
             multiblockData = null;
+            wakeNodes();
         }
     }
 

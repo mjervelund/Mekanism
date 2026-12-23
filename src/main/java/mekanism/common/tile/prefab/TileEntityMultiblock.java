@@ -36,6 +36,7 @@ import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.Holder;
+import net.minecraft.core.SectionPos;
 import net.minecraft.core.UUIDUtil;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.InteractionHand;
@@ -46,6 +47,7 @@ import net.minecraft.world.level.LevelReader;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.storage.ValueInput;
 import net.minecraft.world.level.storage.ValueOutput;
 import org.jspecify.annotations.Nullable;
@@ -76,6 +78,9 @@ public abstract class TileEntityMultiblock<T extends MultiblockData> extends Til
     /// Bit {@code 1 << side.ordinal()} is set when the neighbour on that side is part of the multiblock.
     private int structureSides;
 
+    /// Whether this block is off its chunk's block entity ticker list because it had nothing to do, see [#sleepIfIdle(ServerLevel)].
+    private boolean tickerRemoved;
+
     public TileEntityMultiblock(Holder<Block> blockProvider, BlockPos pos, BlockState state) {
         super(blockProvider, pos, state);
         cacheCoord();
@@ -84,6 +89,7 @@ public abstract class TileEntityMultiblock<T extends MultiblockData> extends Til
     @Override
     public void setStructure(Structure structure) {
         this.structure = structure;
+        wakeNode();
     }
 
     @Override
@@ -111,8 +117,65 @@ public abstract class TileEntityMultiblock<T extends MultiblockData> extends Til
         }
     }
 
+    /// {@return `true` if this block has nothing to do in its own tick while the multiblock stays as it is}
+    ///
+    /// Only plain casings, which are most blocks of a multiblock, may return `true`. Anything that a tick of the block reacts to and that is not a change
+    /// of the structure (see [Structure]) has to call [#wakeNode()].
+    protected boolean canSleepWhileFormed(T multiblock) {
+        return false;
+    }
+
+    /// Takes this casing off its chunk's block entity ticker list while the multiblock is formed and the casing is not the block that ticks it, so the
+    /// thousands of casings of large towers and turbines do not each cost a ticker entry and a tile tick every tick.
+    private void sleepIfIdle(ServerLevel level) {
+        T multiblock = getMultiblock();
+        if (isMaster || !multiblock.isFormed() || !prevStructure || !multiblock.hasMaster || multiblock.inventoryID == null || !multiblock.inventoryID.equals(cachedID)
+            || structure.needsNodeTick(level) || isRemoved() || !canSleepWhileFormed(multiblock)) {
+            return;
+        }
+        LevelChunk chunk = level.getChunkSource().getChunkNow(SectionPos.blockToSectionCoord(worldPosition.getX()), SectionPos.blockToSectionCoord(worldPosition.getZ()));
+        if (chunk != null && chunk.getBlockEntity(worldPosition, LevelChunk.EntityCreationType.CHECK) == this) {
+            chunk.removeBlockEntityTicker(worldPosition);
+            tickerRemoved = true;
+            structure.markNodeSleeping();
+        }
+    }
+
+    /// {@return `true` while this block is off its chunk's block entity ticker list because it had nothing to do}
+    public boolean isTickerRemoved() {
+        return tickerRemoved;
+    }
+
+    @Override
+    public void wakeNode() {
+        if (tickerRemoved && level instanceof ServerLevel serverLevel) {
+            tickerRemoved = false;
+            if (!isRemoved()) {
+                LevelChunk chunk = serverLevel.getChunkSource().getChunkNow(SectionPos.blockToSectionCoord(worldPosition.getX()), SectionPos.blockToSectionCoord(worldPosition.getZ()));
+                if (chunk != null && chunk.getBlockEntity(worldPosition, LevelChunk.EntityCreationType.CHECK) == this) {
+                    chunk.updateBlockEntityTicker(this);
+                }
+            }
+        }
+    }
+
+    @Override
+    protected void onAdjacentHeatChanged() {
+        wakeNode();
+    }
+
+    @Override
+    public void markDirtyComparator() {
+        super.markDirtyComparator();
+        if (supportsComparator()) {
+            wakeNode();
+        }
+    }
+
     @Override
     protected boolean onUpdateServer(ServerLevel level) {
+        //Being ticked means the chunk (re)registered our ticker, for example after a reload or a block state change
+        tickerRemoved = false;
         boolean needsPacket = super.onUpdateServer(level);
         if (ticker >= 3) {
             structure.tick(level, this, ticker % MekanismUtils.TICKS_PER_HALF_SECOND == 0);
@@ -159,6 +222,7 @@ public abstract class TileEntityMultiblock<T extends MultiblockData> extends Til
             isMaster = false;
         }
         needsPacket |= onUpdateServer(level, multiblock);
+        sleepIfIdle(level);
         return needsPacket;
     }
 
