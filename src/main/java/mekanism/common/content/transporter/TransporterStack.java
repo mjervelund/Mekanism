@@ -288,7 +288,9 @@ public class TransporterStack {
 
     @Contract("null, _, _ -> false")
     public boolean canInsertToTransporter(@Nullable LogisticalTransporterBase transporter, Direction from, @Nullable LogisticalTransporterBase transporterFrom) {
-        if (transporter == null) {
+        if (transporter == null || !transporter.isValid()) {
+            //Note: The network only gets updated at the end of the tick, so until then it still has transporters that were broken or unloaded since,
+            // and a stack that enters one of those is gone
             return false;
         }
         //If the color is valid, make sure that the connection is valid

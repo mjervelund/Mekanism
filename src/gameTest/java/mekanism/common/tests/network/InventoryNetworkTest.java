@@ -4,14 +4,18 @@ import java.util.function.Supplier;
 import mekanism.api.text.EnumColor;
 import mekanism.api.tier.AlloyTier;
 import mekanism.common.content.network.transmitter.DiversionTransporter.DiversionControl;
+import mekanism.common.content.network.transmitter.LogisticalTransporterBase;
 import mekanism.common.lib.transmitter.ConnectionType;
 import mekanism.common.registries.MekanismBlocks;
 import mekanism.common.tests.MekanismTests;
 import mekanism.common.tests.helpers.TransmitterTestHelper;
 import mekanism.common.tests.util.StructureBuilderUtils;
+import mekanism.common.tile.transmitter.TileEntityLogisticalTransporter;
 import net.minecraft.SharedConstants;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.TickTask;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.entity.BarrelBlockEntity;
@@ -120,6 +124,28 @@ public class InventoryNetworkTest {
               .thenExecute(() -> helper.assertContainerEmpty(0, 0, 0))
               //And then after a few seconds that the item has transferred back into the destination it was pulled from
               .thenExecuteAfter(5 * SharedConstants.TICKS_PER_SECOND, () -> helper.assertContainerContains(0, 0, 0, Items.STONE))
+              .thenSucceed();
+    }
+
+    @GameTest(template = SIMPLE_PATH, timeoutTicks = 10 * SharedConstants.TICKS_PER_SECOND, setupTicks = SharedConstants.TICKS_PER_SECOND)
+    @TestHolder(description = "Tests that an item does not get lost if the transporter it is about to enter gets broken between two ticks, as players do.")
+    public static void nextTransporterBroken(final TransmitterTestHelper helper) {
+        LogisticalTransporterBase second = helper.getBlockEntity(0, 0, 2, TileEntityLogisticalTransporter.class).getTransmitter();
+        helper.startSequence()
+              .thenExecute(() -> {
+                  helper.insertIntoContainer(0, 0, 0, Items.STONE);
+                  helper.resetTransporterDelay(0, 0, 1);
+              })
+              .thenWaitUntil(() -> helper.assertTrue(second.getTransit().stream().anyMatch(stack -> stack.progress + second.tier.getSpeed() >= 100),
+                    "Item is not about to leave the second transporter"))
+              .thenExecute(() -> {
+                  MinecraftServer server = helper.getLevel().getServer();
+                  //Runs after this tick, and with that after the networks got updated
+                  server.schedule(new TickTask(0, () -> helper.setBlock(0, 0, 3, Blocks.AIR)));
+              })
+              //Long enough to get back to where it came from
+              .thenIdle(5 * SharedConstants.TICKS_PER_SECOND)
+              .thenExecute(() -> helper.assertContainerContains(0, 0, 0, Items.STONE))
               .thenSucceed();
     }
 
