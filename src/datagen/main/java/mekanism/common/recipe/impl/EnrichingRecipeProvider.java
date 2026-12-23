@@ -516,9 +516,9 @@ class EnrichingRecipeProvider extends BaseSubRecipeProvider {
               IngredientCreatorAccess.item().from(this.items, Tags.Items.STORAGE_BLOCKS_RESIN),
               template(BlockItemIds.RESIN_BRICKS)
         ).save(consumer, Mekanism.rl(basePath + "block_to_bricks"));
-        //Chiseled Resin Bricks -> Resin Bricks
+        //Resin Bricks -> Chiseled Resin Bricks
         ItemStackToItemStackRecipeBuilder.enriching(
-              IngredientCreatorAccess.item().from(this.items, Tags.Items.BRICKS_RESIN),
+              IngredientCreatorAccess.item().from(this.items, BlockItemIds.RESIN_BRICKS),
               template(BlockItemIds.CHISELED_RESIN_BRICKS)
         ).save(consumer, Mekanism.rl(basePath + "bricks_to_chiseled"));
     }
