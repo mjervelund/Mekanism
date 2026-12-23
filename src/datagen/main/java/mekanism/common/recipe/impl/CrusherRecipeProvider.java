@@ -647,11 +647,11 @@ class CrusherRecipeProvider extends BaseSubRecipeProvider {
               IngredientCreatorAccess.item().from(this.items, Tags.Items.STORAGE_BLOCKS_RESIN),
               template(BlockItemIds.RESIN_CLUMP, 9)
         ).save(consumer, Mekanism.rl(basePath + "clump_from_block"));
-        //Resin Bricks -> Resin Blocks
+        //Resin Brick (item) -> Resin Clump
         ItemStackToItemStackRecipeBuilder.crushing(
               IngredientCreatorAccess.item().from(this.items, Tags.Items.BRICKS_RESIN),
-              template(BlockItemIds.RESIN_BLOCK)
-        ).save(consumer, Mekanism.rl(basePath + "resin_bricks_to_block"));
+              template(BlockItemIds.RESIN_CLUMP)
+        ).save(consumer, Mekanism.rl(basePath + "clump_from_brick"));
         //Chiseled Resin Bricks -> Resin Bricks
         ItemStackToItemStackRecipeBuilder.crushing(
               IngredientCreatorAccess.item().from(this.items, BlockItemIds.CHISELED_RESIN_BRICKS),
