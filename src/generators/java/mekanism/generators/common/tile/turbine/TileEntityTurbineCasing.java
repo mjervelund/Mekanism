@@ -30,6 +30,12 @@ public class TileEntityTurbineCasing extends TileEntityMultiblock<TurbineMultibl
     }
 
     @Override
+    protected boolean canSleepWhileFormed(TurbineMultiblockData multiblock) {
+        //Subclasses (vent, valve) do more in their tick
+        return getClass() == TileEntityTurbineCasing.class;
+    }
+
+    @Override
     public TurbineMultiblockData createMultiblock() {
         return new TurbineMultiblockData(this);
     }
