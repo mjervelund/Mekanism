@@ -2,6 +2,7 @@ package mekanism.common.content.network.distribution;
 
 import com.google.common.primitives.Ints;
 import java.util.Collection;
+import mekanism.common.capabilities.proxy.ProxyEnergyHandler;
 import mekanism.common.lib.distribution.Target;
 import net.neoforged.neoforge.transfer.energy.EnergyHandler;
 import net.neoforged.neoforge.transfer.transaction.TransactionContext;
@@ -15,6 +16,11 @@ public class EnergyHandlerTarget extends Target<EnergyHandler, @Nullable Void> {
 
     public EnergyHandlerTarget(int expectedSize) {
         super(expectedSize);
+    }
+
+    @Override
+    protected long getAcceptLimit(EnergyHandler handler) {
+        return handler instanceof ProxyEnergyHandler proxy ? proxy.getInsertLimit() : Long.MAX_VALUE;
     }
 
     @Override

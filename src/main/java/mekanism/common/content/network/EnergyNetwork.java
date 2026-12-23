@@ -118,8 +118,8 @@ public class EnergyNetwork extends DynamicBufferedNetwork<EnergyHandler, EnergyN
     private long tickEmit(long amountToSend, TransactionContext transaction) {
         List<EnergyHandler> targets = null;
         for (EnergyHandler acceptor : getEmitCandidates()) {
-            if (acceptor instanceof ProxyEnergyHandler proxy && proxy.cannotInsert()) {
-                //Skip handlers that currently accept no energy from this side: they would take nothing,
+            if (acceptor instanceof ProxyEnergyHandler proxy && (proxy.getInsertLimit() == 0 || proxy.cannotInsert())) {
+                //Skip handlers that are full (checked first, most machines are) or that currently accept no energy from this side: they would take nothing,
                 // but each would still cost a transaction (and a stack walk in NeoForge) per network per tick
                 continue;
             }
