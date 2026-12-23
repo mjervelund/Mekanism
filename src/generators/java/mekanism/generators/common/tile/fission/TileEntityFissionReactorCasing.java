@@ -43,6 +43,12 @@ public class TileEntityFissionReactorCasing extends TileEntityMultiblock<Fission
         return needsPacket;
     }
 
+    @Override
+    protected boolean canSleepWhileFormed(FissionReactorMultiblockData multiblock) {
+        //Subclasses (port, logic adapter) do more in their tick, and the casings that play the sound follow the burn state
+        return getClass() == TileEntityFissionReactorCasing.class && !multiblock.handlesSound(this);
+    }
+
     public double getBoilEfficiency() {
         return (double) Math.round(getMultiblock().getBoilEfficiency() * 1_000) / 1_000;
     }

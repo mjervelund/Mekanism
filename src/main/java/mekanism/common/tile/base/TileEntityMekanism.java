@@ -1336,7 +1336,8 @@ public abstract class TileEntityMekanism extends CapabilityTileEntity implements
     public IHeatHandler getAdjacent(Direction side) {
         BlockCapabilityCache<IHeatHandler, @Nullable Direction> cache = adjacentHeatCaps.get(side);
         if (cache == null) {
-            cache = BlockCapabilityCache.create(Capabilities.HEAT, (ServerLevel) level, worldPosition.relative(side), side.getOpposite());
+            cache = BlockCapabilityCache.create(Capabilities.HEAT, (ServerLevel) level, worldPosition.relative(side), side.getOpposite(), () -> true,
+                  this::onAdjacentHeatChanged);
             adjacentHeatCaps.put(side, cache);
         }
         return cache.getCapability();
@@ -1351,6 +1352,10 @@ public abstract class TileEntityMekanism extends CapabilityTileEntity implements
     @Override
     public final IHeatCapacitor getHeatCapacitor(@Nullable Direction side) {
         return heatHandlerManager == null ? null : heatHandlerManager.getContainer(side);
+    }
+
+    /// Called when the heat handler that [#getAdjacent(Direction)] last returned for a side (or its absence) may have changed.
+    protected void onAdjacentHeatChanged() {
     }
     //End methods for IInWorldHeatHandler
 
