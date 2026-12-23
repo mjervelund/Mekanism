@@ -35,6 +35,7 @@ import mekanism.common.network.PacketUtils;
 import mekanism.common.network.to_client.transmitter.PacketTransporterBatch;
 import mekanism.common.network.to_client.transmitter.PacketTransporterSync;
 import mekanism.common.tier.TransporterTier;
+import mekanism.common.tile.transmitter.TileEntityLogisticalTransporterBase;
 import mekanism.common.tile.transmitter.TileEntityTransmitter;
 import mekanism.common.util.EnumUtils;
 import mekanism.common.util.InventoryUtils;
@@ -153,8 +154,7 @@ public abstract class LogisticalTransporterBase extends Transmitter<ResourceHand
     }
 
     public void onUpdateServer(ServerLevel level) {
-        InventoryNetwork network = getTransmitterNetwork();
-        if (network != null) {
+        if (hasTransmitterNetwork()) {
             //Pull items into the transporter
             if (delay > 0) {
                 //If a delay has been imposed, wait a bit
@@ -165,6 +165,14 @@ public abstract class LogisticalTransporterBase extends Transmitter<ResourceHand
                 //Attempt to pull
                 tryPull(level);
             }
+            updateTransit(level);
+        }
+    }
+
+    /// Moves the items in transit. Our tile calls this every tick while there are any.
+    public void updateTransit(ServerLevel level) {
+        InventoryNetwork network = getTransmitterNetwork();
+        if (network != null) {
             if (!transit.isEmpty()) {
                 long pos = getWorldPositionLong();
                 IntSet deletes;
@@ -175,7 +183,9 @@ public abstract class LogisticalTransporterBase extends Transmitter<ResourceHand
                 if (!deletes.isEmpty() || !needsSync.isEmpty()) {
                     //Notify clients, so that we send the information before we start clearing our lists
                     //Note: We have to copy needsSync so that it still has values when we clear the pending sync packets
-                    PacketUtils.sendToAllTracking(PacketTransporterBatch.create(pos, deletes, new Int2ObjectOpenHashMap<>(needsSync)), getTransmitterTile());
+                    if (PacketUtils.hasPlayersTracking(level, getBlockPos())) {
+                        PacketUtils.sendToAllTracking(PacketTransporterBatch.create(pos, deletes, new Int2ObjectOpenHashMap<>(needsSync)), getTransmitterTile());
+                    }
                     // Now remove any entries from transit that have been deleted
                     IntIterator deleteIterator = deletes.iterator();
                     while (deleteIterator.hasNext()) {
@@ -448,10 +458,14 @@ public abstract class LogisticalTransporterBase extends Transmitter<ResourceHand
         transit.remove(id);
     }
 
+    @Override
+    public TileEntityLogisticalTransporterBase getTransmitterTile() {
+        return (TileEntityLogisticalTransporterBase) super.getTransmitterTile();
+    }
+
     public void addStack(int id, TransporterStack s) {
         transit.put(id, s);
-        //Items in transit move in our own tick
-        getTransmitterTile().wakeTicker();
+        getTransmitterTile().onTransitAdded();
     }
 
     /// {@return `true` if this transporter has items in transit}

@@ -9,12 +9,16 @@ import mekanism.common.registries.MekanismBlocks;
 import mekanism.common.tests.MekanismTests;
 import mekanism.common.tests.helpers.TransmitterTestHelper;
 import mekanism.common.tests.util.StructureBuilderUtils;
+import mekanism.common.tile.transmitter.TileEntityLogisticalTransporter;
 import net.minecraft.SharedConstants;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.entity.BarrelBlockEntity;
+import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.entity.RandomizableContainerBlockEntity;
 import net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplate;
 import net.neoforged.testframework.DynamicTest;
@@ -121,6 +125,87 @@ public class InventoryNetworkTest {
               //And then after a few seconds that the item has transferred back into the destination it was pulled from
               .thenExecuteAfter(5 * SharedConstants.TICKS_PER_SECOND, () -> helper.assertContainerContains(0, 0, 0, Items.STONE))
               .thenSucceed();
+    }
+
+    @GameTest(template = SIMPLE_PATH, timeoutTicks = 10 * SharedConstants.TICKS_PER_SECOND, setupTicks = SharedConstants.TICKS_PER_SECOND)
+    @TestHolder(description = "Tests that items are moved without the transporters having a ticker of their own, and that this keeps working when one gets its own while it has items.")
+    public static void movesWithoutOwnTicker(final TransmitterTestHelper helper) {
+        helper.startSequence()
+              .thenExecute(() -> {
+                  helper.insertIntoContainer(0, 0, 0, Items.STONE);
+                  helper.resetTransporterDelay(0, 0, 1);
+              })
+              .thenWaitUntil(() -> helper.assertTrue(getTransporter(helper, 3).getTransmitter().hasTransit(), "Item did not get to the third transporter"))
+              .thenExecute(() -> {
+                  helper.assertFalse(getTransporter(helper, 1).isTickerRemoved(), "Transporter with a pull side needs its own ticker");
+                  helper.assertTrue(getTransporter(helper, 3).isTickerRemoved(), "Transporter with items should not need its own ticker");
+                  //Gives it its own ticker while the item is in there
+                  getTransporter(helper, 3).setForceUpdate();
+                  helper.assertFalse(getTransporter(helper, 3).isTickerRemoved(), "Force update should add the ticker");
+              })
+              .thenIdle(3)
+              .thenExecute(() -> {
+                  helper.assertTrue(getTransporter(helper, 3).isTickerRemoved(), "Transporter should have lost its own ticker again");
+                  helper.assertTrue(getTransporter(helper, 3).getTransmitter().hasTransit(), "Item should still be in the third transporter");
+              })
+              .thenWaitUntil(() -> helper.assertContainerContains(0, 0, 5, Items.STONE))
+              .thenExecute(() -> {
+                  helper.assertContainerEmpty(0, 0, 0);
+                  for (int z = 1; z < 5; z++) {
+                      helper.assertFalse(getTransporter(helper, z).getTransmitter().hasTransit(), "Transporter should be empty");
+                  }
+              })
+              .thenSucceed();
+    }
+
+    @GameTest(template = SIMPLE_PATH, timeoutTicks = 10 * SharedConstants.TICKS_PER_SECOND, setupTicks = SharedConstants.TICKS_PER_SECOND)
+    @TestHolder(description = "Tests that breaking a transporter drops the items it has exactly once.")
+    public static void breakingDropsItems(final TransmitterTestHelper helper) {
+        helper.startSequence()
+              .thenExecute(() -> {
+                  helper.insertIntoContainer(0, 0, 0, Items.STONE);
+                  helper.resetTransporterDelay(0, 0, 1);
+              })
+              .thenWaitUntil(() -> helper.assertTrue(getTransporter(helper, 3).getTransmitter().hasTransit(), "Item did not get to the third transporter"))
+              .thenExecute(() -> helper.setBlock(0, 0, 3, Blocks.AIR))
+              .thenIdle(2 * SharedConstants.TICKS_PER_SECOND)
+              .thenExecute(() -> {
+                  helper.assertItemEntityCountIs(Items.STONE, new BlockPos(0, 0, 3), 3, 1);
+                  helper.assertContainerEmpty(0, 0, 0);
+                  helper.assertContainerEmpty(0, 0, 5);
+              })
+              .thenSucceed();
+    }
+
+    @GameTest(template = SIMPLE_PATH, timeoutTicks = 10 * SharedConstants.TICKS_PER_SECOND, setupTicks = SharedConstants.TICKS_PER_SECOND)
+    @TestHolder(description = "Tests that items in a transporter that gets saved and loaded again continue to their destination.")
+    public static void continuesAfterReload(final TransmitterTestHelper helper) {
+        helper.startSequence()
+              .thenExecute(() -> {
+                  helper.insertIntoContainer(0, 0, 0, Items.STONE);
+                  helper.resetTransporterDelay(0, 0, 1);
+              })
+              .thenWaitUntil(() -> helper.assertTrue(getTransporter(helper, 3).getTransmitter().hasTransit(), "Item did not get to the third transporter"))
+              .thenExecute(() -> {
+                  //The same steps as unloading and loading its chunk
+                  TileEntityLogisticalTransporter old = getTransporter(helper, 3);
+                  ServerLevel level = helper.getLevel();
+                  BlockPos pos = old.getBlockPos();
+                  CompoundTag saved = old.saveWithFullMetadata(level.registryAccess());
+                  old.onChunkUnloaded();
+                  level.removeBlockEntity(pos);
+                  BlockEntity loaded = BlockEntity.loadStatic(pos, level.getBlockState(pos), saved, level.registryAccess());
+                  helper.assertTrue(loaded instanceof TileEntityLogisticalTransporter, "Transporter did not load");
+                  level.setBlockEntity(loaded);
+                  helper.assertTrue(getTransporter(helper, 3).getTransmitter().hasTransit(), "Item was not loaded");
+              })
+              .thenWaitUntil(() -> helper.assertContainerContains(0, 0, 5, Items.STONE))
+              .thenExecute(() -> helper.assertContainerEmpty(0, 0, 0))
+              .thenSucceed();
+    }
+
+    private static TileEntityLogisticalTransporter getTransporter(TransmitterTestHelper helper, int z) {
+        return helper.getBlockEntity(0, 0, z, TileEntityLogisticalTransporter.class);
     }
 
     @GameTest(setupTicks = SharedConstants.TICKS_PER_SECOND)

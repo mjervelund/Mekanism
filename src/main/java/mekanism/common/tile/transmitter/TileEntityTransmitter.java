@@ -131,12 +131,24 @@ public abstract class TileEntityTransmitter extends CapabilityTileEntity impleme
     /// a ticker entry and a call every tick. [#wakeTicker()] puts it back as soon as one of the conditions of [#needsTicking()] becomes true.
     private void sleepIfIdle(ServerLevel level) {
         if (!needsTicking() && !isRemoved()) {
-            LevelChunk chunk = level.getChunkSource().getChunkNow(SectionPos.blockToSectionCoord(worldPosition.getX()), SectionPos.blockToSectionCoord(worldPosition.getZ()));
-            if (chunk != null && chunk.getBlockEntity(worldPosition, LevelChunk.EntityCreationType.CHECK) == this) {
+            LevelChunk chunk = getTickingChunk(level);
+            if (chunk != null) {
                 chunk.removeBlockEntityTicker(worldPosition);
                 tickerRemoved = true;
+                onTickerRemoved();
             }
         }
+    }
+
+    /// Called when this transmitter was taken off its chunk's block entity ticker list, because [#needsTicking()] is `false`.
+    protected void onTickerRemoved() {
+    }
+
+    /// {@return the chunk this transmitter is in, `null` if it is not loaded or has something else at our position}
+    @Nullable
+    protected final LevelChunk getTickingChunk(ServerLevel level) {
+        LevelChunk chunk = level.getChunkSource().getChunkNow(SectionPos.blockToSectionCoord(worldPosition.getX()), SectionPos.blockToSectionCoord(worldPosition.getZ()));
+        return chunk != null && chunk.getBlockEntity(worldPosition, LevelChunk.EntityCreationType.CHECK) == this ? chunk : null;
     }
 
     /// {@return `true` while this transmitter is off its chunk's block entity ticker list because it had nothing to do}
@@ -147,8 +159,8 @@ public abstract class TileEntityTransmitter extends CapabilityTileEntity impleme
     /// Puts this transmitter back on its chunk's block entity ticker list if [#sleepIfIdle(ServerLevel)] took it off.
     public void wakeTicker() {
         if (tickerRemoved && level instanceof ServerLevel serverLevel && !isRemoved()) {
-            LevelChunk chunk = serverLevel.getChunkSource().getChunkNow(SectionPos.blockToSectionCoord(worldPosition.getX()), SectionPos.blockToSectionCoord(worldPosition.getZ()));
-            if (chunk != null && chunk.getBlockEntity(worldPosition, LevelChunk.EntityCreationType.CHECK) == this) {
+            LevelChunk chunk = getTickingChunk(serverLevel);
+            if (chunk != null) {
                 chunk.updateBlockEntityTicker(this);
             }
             tickerRemoved = false;

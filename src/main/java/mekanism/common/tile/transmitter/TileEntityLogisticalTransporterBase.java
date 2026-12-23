@@ -13,9 +13,18 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.chunk.LevelChunk;
 import net.neoforged.neoforge.transfer.transaction.Transaction;
+import org.jspecify.annotations.Nullable;
 
 public abstract class TileEntityLogisticalTransporterBase extends TileEntityTransmitter {
+
+    /// The ticker that currently moves our items, `null` if there are none or if our own ticker does it.
+    @Nullable
+    private TransitTicker transitTicker;
+    /// The last ticker that moved our items, saves looking it up again.
+    @Nullable
+    private TransitTicker lastTransitTicker;
 
     protected TileEntityLogisticalTransporterBase(Holder<Block> blockProvider, BlockPos pos, BlockState state) {
         super(blockProvider, pos, state);
@@ -40,11 +49,61 @@ public abstract class TileEntityLogisticalTransporterBase extends TileEntityTran
         getTransmitter().onUpdateServer(level);
     }
 
+    /// Called when items were added to this transporter, so that they get moved. Does nothing if this transporter has its own ticker at the moment.
+    public void onTransitAdded() {
+        if (transitTicker == null && isTickerRemoved() && !isRemoved() && level instanceof ServerLevel serverLevel) {
+            TransitTicker ticker = lastTransitTicker;
+            if (ticker == null || ticker.isRemoved()) {
+                LevelChunk chunk = getTickingChunk(serverLevel);
+                if (chunk == null) {
+                    //Should not be possible, let our own ticker handle it whenever the chunk adds it back
+                    return;
+                }
+                ticker = TransitTicker.get(serverLevel, chunk, this);
+                lastTransitTicker = ticker;
+            }
+            transitTicker = ticker;
+            ticker.add(this);
+        }
+    }
+
+    /// Moves the items in transit, called by the ticker of our chunk.
+    ///
+    /// @return `false` if that ticker has nothing to do for this transporter anymore
+    boolean tickTransit(ServerLevel level) {
+        if (!isTickerRemoved()) {
+            //We have our own ticker again, for example because a side was set to pull
+            return false;
+        }
+        LogisticalTransporterBase transporter = getTransmitter();
+        transporter.updateTransit(level);
+        return transporter.hasTransit();
+    }
+
+    void leftTransitTicker() {
+        transitTicker = null;
+        if (getTransmitter().hasTransit()) {
+            //Only the case if we have our own ticker, or items got added by the last thing our tick did
+            onTransitAdded();
+        }
+    }
+
     @Override
-    protected boolean needsTicking() {
-        //Transporters move their items in transit in their own tick, and pull on their own delay; an empty transporter without a pull side has
-        // nothing to do until an item is added (LogisticalTransporterBase#addStack wakes it)
-        return super.needsTicking() || getTransmitter().hasTransit();
+    protected void onTickerRemoved() {
+        super.onTickerRemoved();
+        if (getTransmitter().hasTransit()) {
+            onTransitAdded();
+        }
+    }
+
+    @Override
+    public void setRemoved() {
+        super.setRemoved();
+        if (transitTicker != null) {
+            transitTicker.remove(this);
+            transitTicker = null;
+        }
+        lastTransitTicker = null;
     }
 
     @Override
