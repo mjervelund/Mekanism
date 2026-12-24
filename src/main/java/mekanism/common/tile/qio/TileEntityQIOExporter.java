@@ -142,7 +142,10 @@ public class TileEntityQIOExporter extends TileEntityQIOFilterHandler implements
                 if (itemFilter.fuzzyMode) {
                     map.putAll(freq.getStacksByItem(type.getItem()));
                 } else {
-                    map.put(type, freq.getStored(type));
+                    long stored = freq.getStored(type);
+                    if (stored > 0) {//An entry without items makes the request to a logistical transporter throw
+                        map.put(type, stored);
+                    }
                 }
             } else if (filter instanceof QIOTagFilter tagFilter) {
                 map.putAll(freq.getStacksByTagWildcard(tagFilter.getTagName()));
