@@ -118,6 +118,10 @@ public class NetworkSplitTest {
         cube.getConfig().sideChanged(TransmissionType.ENERGY, side);
     }
 
+    private static long cubeEnergy(MekGameTestHelper helper, BlockPos pos) {
+        return helper.getBlockEntity(pos, TileEntityEnergyCube.class).energyContainer().getAmountAsLong();
+    }
+
     private static long cubeEnergy(MekGameTestHelper helper) {
         return helper.getBlockEntity(new BlockPos(3, 0, 1), TileEntityEnergyCube.class).energyContainer().getAmountAsLong()
                + helper.getBlockEntity(new BlockPos(3, 0, 5), TileEntityEnergyCube.class).energyContainer().getAmountAsLong();
@@ -178,6 +182,49 @@ public class NetworkSplitTest {
                   helper.assertValueEqual(network.transmittersSize(), 24, "ring size after replacing");
                   helper.assertValueEqual(network.getAcceptorCount(), 2, "acceptors after replacing");
                   helper.assertValueEqual(energy(network) + cubeEnergy(helper), (long) before[1], "energy in the ring and the cubes after replacing");
+              })
+              .thenSucceed()
+        );
+    }
+
+    @GameTest(setupTicks = SharedConstants.TICKS_PER_SECOND, timeoutTicks = 10 * SharedConstants.TICKS_PER_SECOND)
+    @TestHolder(description = "A machine whose only cable is broken gets no more energy from the network, which stays the same one because the cable was part of a loop.")
+    public static void brokenCableStopsEnergy(final DynamicTest test) {
+        test.registerGameTestTemplate(() -> StructureTemplateBuilder.withSize(7, 1, 7)
+              .fill(0, 0, 0, 6, 0, 0, MekanismBlocks.BASIC_UNIVERSAL_CABLE.defaultState())
+              .fill(0, 0, 6, 6, 0, 6, MekanismBlocks.BASIC_UNIVERSAL_CABLE.defaultState())
+              .fill(0, 0, 1, 0, 0, 5, MekanismBlocks.BASIC_UNIVERSAL_CABLE.defaultState())
+              .fill(6, 0, 1, 6, 0, 5, MekanismBlocks.BASIC_UNIVERSAL_CABLE.defaultState())
+        );
+        BlockPos broken = new BlockPos(3, 0, 0);
+        BlockPos cutOff = new BlockPos(3, 0, 1);
+        Object[] before = new Object[2];
+        test.onGameTest(MekGameTestHelper.class, helper -> helper.startSequence()
+              .thenExecute(() -> placeCube(helper, cutOff, Direction.NORTH))
+              .thenIdle(2)
+              .thenExecute(() -> {
+                  EnergyNetwork network = network(helper, 0, 0, 0);
+                  helper.assertTrue(network != null, "The ring has no network");
+                  //Let it send once, so that it remembers the cube as a target
+                  network.energyContainer.setEnergy(1_000, null);
+                  before[0] = network;
+              })
+              .thenIdle(2)
+              .thenExecute(() -> {
+                  helper.assertTrue(cubeEnergy(helper, cutOff) > 0, "The cube got no energy while it was connected");
+                  helper.setBlock(broken, Blocks.AIR.defaultBlockState());
+              })
+              .thenIdle(2)
+              .thenExecute(() -> {
+                  EnergyNetwork network = network(helper, 0, 0, 0);
+                  helper.assertTrue(network == before[0], "Breaking one cable of a loop re-formed the network");
+                  before[1] = cubeEnergy(helper, cutOff);
+                  network.energyContainer.setEnergy(1_000, null);
+              })
+              .thenIdle(5)
+              .thenExecute(() -> {
+                  helper.assertValueEqual(cubeEnergy(helper, cutOff), (long) before[1], "energy in the cube after its cable was broken");
+                  helper.assertValueEqual(energy(network(helper, 0, 0, 0)), 1_000L, "energy in the ring");
               })
               .thenSucceed()
         );
