@@ -18,9 +18,9 @@ public class StorageConfig extends BaseMekanismConfig {
 
         //TODO - 26.3: Update these config values
         laserAmplifier = CachedLongValue.definedMin(this, builder, MekanismConfigTranslations.ENERGY_STORAGE_LASER_AMPLIFIER, "laserAmplifier",
-              5_000_000L, 1);
+              5_000_000_000L, 1);
         laserTractorBeam = CachedLongValue.definedMin(this, builder, MekanismConfigTranslations.ENERGY_STORAGE_TRACTOR_BEAM, "laserTractorBeam",
-              5_000_000L, 1);
+              5_000_000_000L, 1);
         teleporter = CachedLongValue.definedMin(this, builder, MekanismConfigTranslations.ENERGY_STORAGE_TELEPORTER, "teleporter",
               1_000L, 1);
         spsPort = CachedLongValue.definedMin(this, builder, MekanismConfigTranslations.ENERGY_STORAGE_SPS_PORT, "spsPort",
