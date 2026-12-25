@@ -91,7 +91,7 @@ public class UsageConfig extends BaseMekanismConfig {
         fluidicPlenisher = CachedIntValue.wrap(this, MekanismConfigTranslations.ENERGY_USAGE_PLENISHER.applyToBuilder(builder)
               .defineInRange("fluidicPlenisher", 2, 0, Integer.MAX_VALUE));
         laser = CachedIntValue.wrap(this, MekanismConfigTranslations.ENERGY_USAGE_LASER.applyToBuilder(builder)
-              .defineInRange("laser", 20, 0, Integer.MAX_VALUE));
+              .defineInRange("laser", 10_000, 0, Integer.MAX_VALUE));
         formulaicAssemblicator = CachedIntValue.wrap(this, MekanismConfigTranslations.ENERGY_USAGE_ASSEMBLICATOR.applyToBuilder(builder)
               .defineInRange("formulaicAssemblicator", 5, 0, Integer.MAX_VALUE));
         modificationStation = CachedIntValue.wrap(this, MekanismConfigTranslations.ENERGY_USAGE_MODIFICATION_STATION.applyToBuilder(builder)
