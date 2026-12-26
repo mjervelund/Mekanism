@@ -17,6 +17,7 @@ import mekanism.common.lib.inventory.personalstorage.AbstractPersonalStorageItem
 import mekanism.common.lib.inventory.personalstorage.PersonalStorageManager;
 import mekanism.common.registries.MekanismDataComponents;
 import mekanism.common.tile.base.TileEntityMekanism;
+import mekanism.common.util.InventoryUtils;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
 import net.minecraft.core.component.DataComponentGetter;
@@ -128,6 +129,20 @@ public abstract class TileEntityPersonalStorage extends TileEntityMekanism {
                     for (int i = 0; i < size; i++) {
                         tileSlots.get(i).copyContents(inventorySlots.get(i), null);
                     }
+                }
+            }
+        }
+    }
+
+    @Override
+    public void preRemoveSideEffects(BlockPos pos, BlockState state) {
+        super.preRemoveSideEffects(pos, state);
+        if (level != null && !level.isClientSide() && getOwnerUUID() == null) {
+            //Nobody owns this block (it was placed by a machine), so the dropped item can't store the contents: drop them like a vanilla chest does
+            for (IInventorySlot slot : getInventorySlots()) {
+                if (!slot.isEmpty()) {
+                    InventoryUtils.dropStack(level, pos, null, slot.resource(), slot.amountAsLong(), (lvl, p, _, item) -> Block.popResource(lvl, p, item));
+                    ContainerType.ITEM.clearContents(slot, null);
                 }
             }
         }
