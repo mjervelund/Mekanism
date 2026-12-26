@@ -86,18 +86,22 @@ import net.minecraft.core.SectionPos;
 import net.minecraft.core.Vec3i;
 import net.minecraft.core.component.DataComponentGetter;
 import net.minecraft.core.component.DataComponentMap;
+import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.item.component.BlockItemStateProperties;
 import net.minecraft.world.item.enchantment.Enchantment;
 import net.minecraft.world.item.enchantment.Enchantments;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.LevelEvent;
+import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.gameevent.GameEvent;
 import net.minecraft.world.level.redstone.Redstone;
@@ -599,9 +603,22 @@ public class TileEntityDigitalMiner extends TileEntityMekanism implements IChunk
         }
         //TODO: We may want to evaluate at some point doing this with our fake player so that it is fired as the "cause"?
         level.gameEvent(GameEvent.BLOCK_DESTROY, pos, GameEvent.Context.of(null, state));
+        //Apply the block state the item stores, if any, the same way placing the item does
+        newState = stack.getOrDefault(DataComponents.BLOCK_STATE, BlockItemStateProperties.EMPTY).apply(newState);
         level.setBlockAndUpdate(pos, newState);
-        newState.getBlock().setPlacedBy(level, pos, newState, null, stack);
-        level.gameEvent(GameEvent.BLOCK_PLACE, pos, GameEvent.Context.of(null, newState));
+        BlockState placedState = level.getBlockState(pos);
+        if (placedState.is(newState.getBlock())) {
+            //Transfer what the item stores (contents, configuration, name, ...) to the block, like BlockItem#place does.
+            // Note: This has to happen before setPlacedBy, as that removes the stored inventory of personal storages
+            BlockItem.updateCustomBlockEntityTag(level, null, pos, stack);
+            BlockEntity placedTile = WorldUtils.getTileEntity(level, pos);
+            if (placedTile != null) {
+                placedTile.applyComponentsFromItemStack(stack);
+                placedTile.setChanged();
+            }
+            placedState.getBlock().setPlacedBy(level, pos, placedState, null, stack);
+        }
+        level.gameEvent(GameEvent.BLOCK_PLACE, pos, GameEvent.Context.of(null, placedState));
         return true;
     }
 
