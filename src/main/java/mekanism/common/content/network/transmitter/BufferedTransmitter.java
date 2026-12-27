@@ -16,6 +16,8 @@ import org.jspecify.annotations.Nullable;
 public abstract class BufferedTransmitter<ACCEPTOR, NETWORK extends DynamicBufferedNetwork<ACCEPTOR, NETWORK, BUFFER, TRANSMITTER>, BUFFER,
       TRANSMITTER extends BufferedTransmitter<ACCEPTOR, NETWORK, BUFFER, TRANSMITTER>> extends Transmitter<ACCEPTOR, NETWORK, TRANSMITTER> {
 
+    private boolean shareTaken;
+
     protected BufferedTransmitter(TileEntityTransmitter tile, TransmissionType... transmissionTypes) {
         super(tile, transmissionTypes);
     }
@@ -188,9 +190,18 @@ public abstract class BufferedTransmitter<ACCEPTOR, NETWORK extends DynamicBuffe
     /// @return Gets the transmitter's buffer.
     public abstract BUFFER getShare();
 
+    /// @return `true` if this transmitter holds its share of the network's contents itself again.
+    public final boolean hasTakenShare() {
+        return shareTaken;
+    }
+
+    protected final void setShareTaken(boolean taken) {
+        shareTaken = taken;
+    }
+
     @Override
     public void validateAndTakeShare(@Nullable TransactionContext transaction) {
-        if (hasTransmitterNetwork()) {
+        if (hasTransmitterNetwork() && !hasTakenShare()) {
             //Ensure we save the shares to the tiles so that they can properly take them
             getTransmitterNetworkNN().validateSaveShares(getTransmitter(), transaction);
         }

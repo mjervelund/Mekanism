@@ -200,7 +200,7 @@ public abstract class DynamicBufferedResourceNetwork<RESOURCE extends Resource, 
     protected void updateSaveShares(@Nullable TRANSMITTER triggerTransmitter, TransactionContext transaction) {
         super.updateSaveShares(triggerTransmitter, transaction);
         if (!isEmpty()) {
-            Collection<TRANSMITTER> transmitters = getTransmitters();
+            Collection<TRANSMITTER> transmitters = getTransmittersForShares();
             ResourceTransmitterSaveTarget<RESOURCE> saveTarget = new ResourceTransmitterSaveTarget<>(transmitters.size());
             for (TRANSMITTER transmitter : transmitters) {
                 saveTarget.addHandler(transmitter.startNewSaveShare(transaction));

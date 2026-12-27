@@ -96,7 +96,7 @@ public class EnergyNetwork extends DynamicBufferedNetwork<EnergyHandler, EnergyN
     protected void updateSaveShares(@Nullable UniversalCable triggerTransmitter, TransactionContext transaction) {
         super.updateSaveShares(triggerTransmitter, transaction);
         if (!isEmpty()) {
-            Collection<UniversalCable> transmitters = getTransmitters();
+            Collection<UniversalCable> transmitters = getTransmittersForShares();
             EnergyTransmitterSaveTarget saveTarget = new EnergyTransmitterSaveTarget(transmitters.size());
             for (UniversalCable transmitter : transmitters) {
                 saveTarget.addHandler(transmitter.startNewSaveShare(transaction));
@@ -118,7 +118,7 @@ public class EnergyNetwork extends DynamicBufferedNetwork<EnergyHandler, EnergyN
     @Override
     protected boolean updateSaveSharesDirect(@Nullable UniversalCable triggerTransmitter) {
         if (!isEmpty()) {
-            Collection<UniversalCable> transmitters = getTransmitters();
+            Collection<UniversalCable> transmitters = getTransmittersForShares();
             long[] capacities = new long[transmitters.size()];
             int i = 0;
             for (UniversalCable transmitter : transmitters) {
@@ -142,7 +142,7 @@ public class EnergyNetwork extends DynamicBufferedNetwork<EnergyHandler, EnergyN
     protected void takeSharesOfLeavingTransmitters(List<UniversalCable> leaving) {
         //The same shares invalidating the network gives them: split the energy over all transmitters still here (see removeInvalid)
         clampBuffer();
-        Collection<UniversalCable> transmitters = getTransmitters();
+        Collection<UniversalCable> transmitters = getTransmittersForShares();
         long[] capacities = new long[transmitters.size()];
         int i = 0;
         for (UniversalCable transmitter : transmitters) {

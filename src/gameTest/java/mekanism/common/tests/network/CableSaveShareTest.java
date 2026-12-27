@@ -227,10 +227,10 @@ public class CableSaveShareTest {
     }
 
     /// Unloads and reloads one chunk by absolute position, the same way TransmitterNetworkTest's ChunkData does.
-    private static class ChunkUnloader {
+    static class ChunkUnloader {
 
-        private ChunkPos chunk;
-        private int level;
+        ChunkPos chunk;
+        int level;
         private boolean loaded = true;
 
         void unload(MekGameTestHelper helper, ChunkPos chunk) {
@@ -248,21 +248,27 @@ public class CableSaveShareTest {
 
         void load(MekGameTestHelper helper) {
             DistanceManager distanceManager = helper.getChunkMap().getDistanceManager();
-            //Note: The unload bypassed the ticket system, so it may have scheduled the chunk again by itself already. Only load it if it didn't,
-            // as a second holder for the same chunk would load it twice
-            if (distanceManager.getChunk(chunk.pack()) == null) {
-                ChunkHolder holder = distanceManager.updateChunkScheduling(chunk.pack(), level, null, MekGameTestHelper.UNLOAD_LEVEL);
+            //Note: The unload bypassed the ticket system, so it may have scheduled the chunk again by itself already, maybe only for a moment. Never
+            // make a second holder for the same chunk, that would load it twice
+            ChunkHolder holder = distanceManager.getChunk(chunk.pack());
+            if (holder == null || holder.getTicketLevel() > level) {
+                int oldLevel = holder == null ? MekGameTestHelper.UNLOAD_LEVEL : holder.getTicketLevel();
+                holder = distanceManager.updateChunkScheduling(chunk.pack(), level, holder, oldLevel);
                 if (holder == null) {
                     helper.fail("Error loading chunk " + chunk);
                 }
-                distanceManager.chunksToUpdateFutures.add(holder);
             }
+            distanceManager.chunksToUpdateFutures.add(holder);
         }
 
         void onChunkEvent(ChunkEvent<LevelChunk> event, boolean loaded) {
             if (!event.getLevel().isClientSide() && event.getChunk().getPos().equals(chunk)) {
                 this.loaded = loaded;
             }
+        }
+
+        boolean isLoaded() {
+            return loaded;
         }
 
         void waitFor(MekGameTestHelper helper, boolean loaded) {

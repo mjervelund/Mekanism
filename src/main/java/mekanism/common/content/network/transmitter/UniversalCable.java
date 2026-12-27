@@ -126,8 +126,8 @@ public class UniversalCable extends BufferedTransmitter<EnergyHandler, EnergyNet
     @Override
     public void write(ValueOutput output) {
         super.write(output);
-        if (hasTransmitterNetwork()) {
-            getTransmitterNetworkNN().validateSaveShares(this, null);
+        if (hasTransmitterNetwork() && !hasTakenShare()) {
+            getTransmitterNetworkNN().validateSaveSharesForSave(this);
         }
         output.putLong(SerializationConstants.ENERGY, saveShareJournal.saveShare);
     }
@@ -145,6 +145,7 @@ public class UniversalCable extends BufferedTransmitter<EnergyHandler, EnergyNet
     @Override
     public Long releaseShare() {
         Long energy = getShare();
+        setShareTaken(false);
         buffer.setEnergy(0, null);
         return energy;
     }
@@ -181,16 +182,20 @@ public class UniversalCable extends BufferedTransmitter<EnergyHandler, EnergyNet
 
     @Override
     public void takeShare(@Nullable TransactionContext transaction) {
-        if (hasTransmitterNetwork()) {
+        if (hasTransmitterNetwork() && !hasTakenShare()) {
             EnergyNetwork transmitterNetwork = getTransmitterNetworkNN();
-            if (!transmitterNetwork.energyContainer.isEmpty() && saveShareJournal.saveShare > 0) {
-                //TODO: I believe I fixed the save share distribution bug that caused this to be necessary. If this comes back up look into it again
-                // or reinstate the clamping
-                //Clamp the value so that we can't error if the network's energy is less than the amount we are saving
-                //saveShareJournal.saveShare = Math.min(transmitterNetwork.energyContainer.getAmountAsLong(), saveShareJournal.saveShare);
-                transmitterNetwork.energyContainer.setEnergy(transmitterNetwork.energyContainer.getAmountAsLong() - saveShareJournal.saveShare, transaction);
-                buffer.setEnergy(saveShareJournal.saveShare, transaction);
+            long stored = transmitterNetwork.energyContainer.getAmountAsLong();
+            if (saveShareJournal.saveShare > 0) {
+                //Never take energy the network does not have (anymore): the share would be doubled, or the rest be negative
+                long share = Math.min(stored, saveShareJournal.saveShare);
+                saveShareJournal.set(share, transaction);
+                if (share > 0) {
+                    transmitterNetwork.energyContainer.setEnergy(stored - share, transaction);
+                    buffer.setEnergy(share, transaction);
+                }
             }
+            setShareTaken(true);
+            transmitterNetwork.onShareTaken(stored);
         }
     }
 
@@ -209,6 +214,15 @@ public class UniversalCable extends BufferedTransmitter<EnergyHandler, EnergyNet
     public class SaveShareJournal extends SnapshotJournal<Long> {
 
         private long saveShare = 0;
+
+        private void set(long share, @Nullable TransactionContext transaction) {
+            if (saveShare != share) {
+                if (transaction != null) {
+                    updateSnapshots(transaction);
+                }
+                saveShare = share;
+            }
+        }
 
         private void setDirect(long share) {
             long original = saveShare;
