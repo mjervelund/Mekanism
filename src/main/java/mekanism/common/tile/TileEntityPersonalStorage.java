@@ -27,12 +27,14 @@ import net.minecraft.stats.Stats;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.monster.piglin.PiglinAi;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.ChestBlock;
 import net.minecraft.world.level.block.entity.ContainerOpenersCounter;
 import net.minecraft.world.level.block.state.BlockState;
 import net.neoforged.neoforge.transfer.item.ItemResource;
+import org.jspecify.annotations.Nullable;
 
 public abstract class TileEntityPersonalStorage extends TileEntityMekanism {
 
@@ -57,6 +59,14 @@ public abstract class TileEntityPersonalStorage extends TileEntityMekanism {
             return player.containerMenu instanceof MekanismTileContainer<?> container && container.getTileEntity() == TileEntityPersonalStorage.this;
         }
     };
+
+    /// Where the dropped item will look for our contents, `null` as long as nobody asked for our drops. Not saved, whoever asks also breaks the block right away
+    @Nullable
+    private StorageKey dropKey;
+    /// `true` once the contents are stored for [#dropKey]
+    private boolean dropStored;
+    private long dropTime;
+    private boolean unloading;
 
     protected TileEntityPersonalStorage(Holder<Block> blockProvider, BlockPos pos, BlockState state) {
         super(blockProvider, pos, state);
@@ -114,10 +124,69 @@ public abstract class TileEntityPersonalStorage extends TileEntityMekanism {
         return result;
     }
 
+    /// Points the dropped stack to our contents. They are only stored when this block is removed: whoever asks for the drops might not break the block, and might
+    /// ask again and again.
+    public void attachStoredContents(ItemStack stack) {
+        UUID owner = getOwnerUUID();
+        if (level == null || level.isClientSide() || owner == null || ContainerType.ITEM.areContainersEmpty(getInventorySlots())) {
+            return;
+        }
+        if (dropKey == null || !dropKey.owner().equals(owner)) {
+            dropKey = new StorageKey(owner, UUID.randomUUID());
+            dropStored = false;
+        }
+        dropTime = level.getGameTime();
+        stack.set(MekanismDataComponents.PERSONAL_STORAGE_ID, dropKey.id());
+        if (isRemoved() || level.getBlockEntity(worldPosition) != this) {
+            //We are gone already: players and some machines remove the block before they ask for the drops
+            storeDroppedContents();
+        }
+    }
+
+    private void storeDroppedContents() {
+        //Only store them once, the dropped item might have been opened or placed since then
+        if (dropKey != null && !dropStored) {
+            dropStored = true;
+            PersonalStorageManager.storeContents(dropKey.id(), dropKey.owner(), getInventorySlots());
+        }
+    }
+
+    @Override
+    public void onChunkUnloaded() {
+        unloading = true;
+        super.onChunkUnloaded();
+    }
+
+    @Override
+    public void setRemoved() {
+        super.setRemoved();
+        if (!unloading && level != null && !level.isClientSide()) {
+            storeDroppedContents();
+        }
+    }
+
+    @Override
+    public void clearRemoved() {
+        super.clearRemoved();
+        unloading = false;
+        if (dropStored) {
+            //We got put back into the world, our contents are no longer the ones of the dropped item
+            dropKey = null;
+            dropStored = false;
+        }
+    }
+
     @Override
     protected void applyImplicitComponents(DataComponentGetter input) {
         super.applyImplicitComponents(input);
         if (level != null && !level.isClientSide()) {
+            if (dropKey != null && !dropStored && dropTime == level.getGameTime()) {
+                //A machine replaced us with another storage of the same type, which keeps the block entity: what we hold belongs to the item it just got from us
+                storeDroppedContents();
+                getInventorySlots().forEach(slot -> ContainerType.ITEM.clearContents(slot, null));
+                dropKey = null;
+                dropStored = false;
+            }
             UUID owner = input.get(MekanismDataComponents.OWNER);
             if (owner != null) {
                 AbstractPersonalStorageItemInventory storageItemInventory = PersonalStorageManager.getInventoryForUnchecked(input.get(MekanismDataComponents.PERSONAL_STORAGE_ID), owner);
@@ -151,5 +220,8 @@ public abstract class TileEntityPersonalStorage extends TileEntityMekanism {
     @Override
     public boolean persistsToItem(IContainerType<?, ?> type) {
         return type != ContainerType.ITEM && super.persistsToItem(type);
+    }
+
+    private record StorageKey(UUID owner, UUID id) {
     }
 }
