@@ -373,7 +373,7 @@ public class TileEntityFormulaicAssemblicator extends TileEntityConfigurableMach
         ItemResource output = ItemResource.of(lastOutputStack);
         int outputAmount = lastOutputStack.count();
         try (Transaction transaction = Transaction.openRoot()) {
-            if (directOutputHandler.insert(output, outputAmount, transaction) < outputAmount) {
+            if (directOutputHandler.insert(output, outputAmount, transaction, AutomationType.INTERNAL) < outputAmount) {
                 //Can't fit it all, bail and revert changes
                 return false;
             }
@@ -383,7 +383,7 @@ public class TileEntityFormulaicAssemblicator extends TileEntityConfigurableMach
                 // instead of trying to move all at once??
                 //TODO - 26.3: validate we don't have to clear the list anywhere
                 int remainingAmount = remainingItem.count();
-                if (remainingAmount > 0 && directOutputHandler.insert(ItemResource.of(remainingItem), remainingAmount, transaction) < remainingAmount) {
+                if (remainingAmount > 0 && directOutputHandler.insert(ItemResource.of(remainingItem), remainingAmount, transaction, AutomationType.INTERNAL) < remainingAmount) {
                     //Can't fit it all, bail and revert changes
                     return false;
                 }
