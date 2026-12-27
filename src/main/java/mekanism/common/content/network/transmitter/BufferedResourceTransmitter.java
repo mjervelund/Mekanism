@@ -72,8 +72,8 @@ public abstract class BufferedResourceTransmitter<RESOURCE extends Resource, CON
     @Override
     public void write(ValueOutput output) {
         super.write(output);
-        if (hasTransmitterNetwork()) {
-            getTransmitterNetworkNN().validateSaveShares(getTransmitter(), null);
+        if (hasTransmitterNetwork() && !hasTakenShare()) {
+            getTransmitterNetworkNN().validateSaveSharesForSave(getTransmitter());
         }
         stackHelper.storeNonEmpty(output, SerializationConstants.STORED, saveShareJournal.saveShare);
     }
@@ -131,18 +131,33 @@ public abstract class BufferedResourceTransmitter<RESOURCE extends Resource, CON
     @Override
     public LargeResourceStack<RESOURCE> releaseShare() {
         LargeResourceStack<RESOURCE> share = getShare();
+        setShareTaken(false);
         bufferContainer.setContents(stackHelper.empty(), null);
         return share;
     }
 
     @Override
     public void takeShare(@Nullable TransactionContext transaction) {
-        if (hasTransmitterNetwork()) {
-            CONTAINER networkContainer = getTransmitterNetworkNN().getContainer();
-            if (!networkContainer.isEmpty() && !saveShareJournal.saveShare.isEmpty()) {
-                networkContainer.setContents(networkContainer.resource(), networkContainer.amountAsLong() - saveShareJournal.saveShare.amount(), transaction);
-                bufferContainer.setContents(saveShareJournal.saveShare, transaction);
+        if (hasTransmitterNetwork() && !hasTakenShare()) {
+            NETWORK network = getTransmitterNetworkNN();
+            CONTAINER networkContainer = network.getContainer();
+            LargeResourceStack<RESOURCE> stored = network.getBuffer();
+            LargeResourceStack<RESOURCE> share = saveShareJournal.saveShare;
+            if (!share.isEmpty()) {
+                //Never take something the network does not have (anymore): the share would be doubled, or the rest be negative
+                if (!share.matches(stored.resource())) {
+                    share = stackHelper.empty();
+                } else if (share.amount() > stored.amount()) {
+                    share = stored;
+                }
+                saveShareJournal.set(share, transaction);
+                if (!share.isEmpty()) {
+                    networkContainer.setContents(stored.resource(), stored.amount() - share.amount(), transaction);
+                    bufferContainer.setContents(share, transaction);
+                }
             }
+            setShareTaken(true);
+            network.onShareTaken(stored);
         }
     }
 
@@ -228,6 +243,15 @@ public abstract class BufferedResourceTransmitter<RESOURCE extends Resource, CON
     public class SaveShareJournal extends SnapshotJournal<LargeResourceStack<RESOURCE>> {
 
         private LargeResourceStack<RESOURCE> saveShare = stackHelper.empty();
+
+        private void set(LargeResourceStack<RESOURCE> share, @Nullable TransactionContext transaction) {
+            if (!saveShare.equals(share)) {
+                if (transaction != null) {
+                    updateSnapshots(transaction);
+                }
+                saveShare = share;
+            }
+        }
 
         private void markForNewSave(TransactionContext transaction) {
             updateSnapshots(transaction);

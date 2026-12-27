@@ -56,7 +56,7 @@ public class TransmitterNetworkRegistry {
     private static Set<DynamicNetwork<?, ?, ?>> networksToChange = new ObjectOpenHashSet<>();
     private static Set<TileEntityTransmitter> transmittersToMarkForSave = new ReferenceOpenHashSet<>();
     private static Set<DynamicBufferedNetwork<?, ?, ?, ?>> networksWithDeferredSaveMark = new ReferenceOpenHashSet<>();
-    /// Chunks with transmitters of networks that limit their save marks, which went from loaded to "unloaded", and the game time they did
+    /// Chunks with transmitters of networks that store something, which went from loaded to "unloaded", and the game time they did
     private static final Reference2LongMap<LevelChunk> unloadingChunks = new Reference2LongOpenHashMap<>();
     /// How long a chunk that became inaccessible without unloading is kept marked
     private static final int UNLOADING_CHUNK_MARK_TICKS = 5 * 60 * 20;
@@ -219,11 +219,11 @@ public class TransmitterNetworkRegistry {
         return false;
     }
 
-    /// Marks the chunks of every network that limits its save marks and makes their next save recompute the shares, so that the final save of a
+    /// Marks the chunks of every network that stores something and makes their next save recompute the shares, so that the final save of a
     /// stopping server stores the current contents. Runs before the server saves and unloads its chunks for the last time.
     public static void prepareFinalSave() {
         for (DynamicNetwork<?, ?, ?> network : networks) {
-            if (network instanceof DynamicBufferedNetwork<?, ?, ?, ?> bufferedNetwork && bufferedNetwork.limitsSaveDirtying()) {
+            if (network instanceof DynamicBufferedNetwork<?, ?, ?, ?> bufferedNetwork) {
                 bufferedNetwork.prepareFinalSave();
             }
         }
@@ -285,12 +285,12 @@ public class TransmitterNetworkRegistry {
                 if (loaded) {
                     unloadingChunks.removeLong(chunk);
                     dimData.unloadingChunks.remove(event.getChunkPos());
-                } else if (dimData.hasSaveLimitedTransmitter(event.getChunkPos())) {
+                } else if (dimData.hasBufferedTransmitter(event.getChunkPos())) {
                     //The transmitters of this chunk are about to leave their network and take their save shares with them (at the end of this
-                    // tick, or when the chunk unloads, if that comes first). Networks that limit their save marks may have left this chunk saved
-                    // with older shares, so mark it now and keep it marked until it unloads (see #handleDeferredSaveMarks): then its last save
-                    // stores the shares its transmitters take, like it did when these networks marked their chunks every tick. Mark the chunk
-                    // itself, as it may already be inaccessible, where WorldUtils#markChunkDirty can no longer find it.
+                    // tick, or when the chunk unloads, if that comes first). The chunk may have been saved with older shares, either because the
+                    // contents of the network change until then, or because it limits its save marks. So mark it now and keep it marked until it
+                    // unloads (see #handleDeferredSaveMarks): then its last save stores the shares its transmitters take. Mark the chunk itself,
+                    // as it may already be inaccessible, where WorldUtils#markChunkDirty can no longer find it.
                     chunk.markUnsaved();
                     unloadingChunks.put(chunk, event.getLevel().getGameTime());
                     dimData.unloadingChunks.add(event.getChunkPos());
@@ -474,11 +474,11 @@ public class TransmitterNetworkRegistry {
             transmitters.remove(ChunkPos.pack(transmitter.getBlockPos()), transmitter);
         }
 
-        boolean hasSaveLimitedTransmitter(long chunkPos) {
+        boolean hasBufferedTransmitter(long chunkPos) {
             Collection<Transmitter<?, ?, ?>> chunkTransmitters = transmitters.get(chunkPos);
             if (chunkTransmitters != null) {
                 for (Transmitter<?, ?, ?> transmitter : chunkTransmitters) {
-                    if (transmitter.getTransmitterNetwork() instanceof DynamicBufferedNetwork<?, ?, ?, ?> network && network.limitsSaveDirtying()) {
+                    if (transmitter.getTransmitterNetwork() instanceof DynamicBufferedNetwork<?, ?, ?, ?>) {
                         return true;
                     }
                 }
