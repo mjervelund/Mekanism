@@ -23,6 +23,7 @@ import net.minecraft.world.item.Items;
 import net.minecraft.world.item.component.ItemContainerContents;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.entity.ChestBlockEntity;
 import net.minecraft.world.level.block.entity.ShulkerBoxBlockEntity;
 import net.neoforged.neoforge.transfer.access.ItemAccess;
 import net.neoforged.neoforge.transfer.item.ItemResource;
@@ -88,6 +89,41 @@ public class MinerReplaceContentsTest {
                   helper.assertTrue(OWNER.equals(placedBarrel.getOwnerUUID()), "The personal barrel lost its owner");
                   long energy = helper.getBlockEntity(CUBE, TileEntityEnergyCube.class).getEnergyContainer().getAmountAsLong();
                   helper.assertTrue(energy == ENERGY, "The energy cube holds " + energy + " instead of " + ENERGY);
+              }).thenSucceed();
+    }
+
+    @GameTest(timeoutTicks = 30 * SharedConstants.TICKS_PER_SECOND)
+    @EmptyTemplate("9x5x9")
+    @TestHolder(description = "Tests that a filled copper chest gives its contents to the digital miner that replaces it with another kind of copper chest.")
+    public static void replacedCopperChestGivesContents(final MekGameTestHelper helper) {
+        Block chest = Blocks.COPPER_CHEST.weathering().unaffected();
+        Block replacement = Blocks.COPPER_CHEST.waxed().unaffected();
+        helper.setBlock(MINER, MekanismBlocks.DIGITAL_MINER.value());
+        TileEntityDigitalMiner miner = helper.getBlockEntity(MINER, TileEntityDigitalMiner.class);
+        MekanismBlocks.DIGITAL_MINER.value().setPlacedBy(helper.getLevel(), helper.absolutePos(MINER), miner.getBlockState(), null, ItemStack.EMPTY);
+        int y = helper.absolutePos(BARREL).getY();
+        miner.setRadiusFromPacket(4);
+        miner.setMinYFromPacket(y);
+        miner.setMaxYFromPacket(y);
+        replace(helper, miner, 0, BARREL, chest, new ItemStack(replacement));
+        helper.getBlockEntity(BARREL, ChestBlockEntity.class).setItem(4, new ItemStack(Items.DIAMOND, 7));
+
+        helper.startSequence()
+              .thenExecuteAfter(2, miner::start)
+              .thenWaitUntil(() -> {
+                  miner.getEnergyContainer().setEnergy(miner.getEnergyContainer().getCapacityAsLong(), null);
+                  helper.assertBlockPresent(replacement, BARREL);
+              }).thenExecute(() -> {
+                  helper.assertTrue(helper.getBlockEntity(BARREL, ChestBlockEntity.class).isEmpty(), "The new chest is not empty");
+                  long diamonds = 0, chests = 0;
+                  for (IInventorySlot slot : miner.getInventorySlots()) {
+                      if (slot.resource().is(Items.DIAMOND)) {
+                          diamonds += slot.amountAsLong();
+                      } else if (slot.resource().is(chest.asItem())) {
+                          chests += slot.amountAsLong();
+                      }
+                  }
+                  helper.assertTrue(diamonds == 7 && chests == 1, "The miner holds " + diamonds + " diamonds and " + chests + " chests instead of 7 and 1");
               }).thenSucceed();
     }
 

@@ -605,6 +605,15 @@ public class TileEntityDigitalMiner extends TileEntityMekanism implements IChunk
         level.gameEvent(GameEvent.BLOCK_DESTROY, pos, GameEvent.Context.of(null, state));
         //Apply the block state the item stores, if any, the same way placing the item does
         newState = stack.getOrDefault(DataComponents.BLOCK_STATE, BlockItemStateProperties.EMPTY).apply(newState);
+        if (state.hasBlockEntity() && (newState.is(state.getBlock()) || newState.shouldChangedStateKeepBlockEntity(state))) {
+            //The level keeps the block entity here (for example when a copper chest becomes another kind of copper chest). Take it out first,
+            // so that its contents come out like those of any other block, instead of being overwritten by what the replacement item stores
+            BlockEntity oldTile = WorldUtils.getTileEntity(level, pos);
+            if (oldTile != null) {
+                oldTile.preRemoveSideEffects(pos, state);
+                level.removeBlockEntity(pos);
+            }
+        }
         level.setBlockAndUpdate(pos, newState);
         BlockState placedState = level.getBlockState(pos);
         if (placedState.is(newState.getBlock())) {
