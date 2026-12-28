@@ -42,7 +42,8 @@ public class PersonalStorageContentsLootFunction implements LootItemFunction {
     @Override
     public ItemStack apply(ItemStack stack, LootContext lootContext) {
         BlockEntity blockEntity = lootContext.getOptional(LootContextParams.BLOCK_ENTITY);
-        if (blockEntity instanceof TileEntityPersonalStorage personalStorage) {
+        //Note: The stored inventories are saved per owner, a block without an owner drops its contents when it is removed instead
+        if (blockEntity instanceof TileEntityPersonalStorage personalStorage && personalStorage.getOwnerUUID() != null) {
             List<IInventorySlot> tileSlots = personalStorage.getInventorySlots();
             //Validate that at least one slot has something stored
             if (!ContainerType.ITEM.areContainersEmpty(tileSlots)) {
