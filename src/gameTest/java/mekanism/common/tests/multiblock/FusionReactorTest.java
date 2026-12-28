@@ -1,6 +1,7 @@
 package mekanism.common.tests.multiblock;
 
 import mekanism.api.chemical.ChemicalResource;
+import mekanism.api.heat.IHeatCapacitor;
 import mekanism.common.tests.helpers.MekGameTestHelper;
 import mekanism.generators.common.config.MekanismGeneratorsConfig;
 import mekanism.generators.common.content.fusion.FusionReactorMultiblockData;
@@ -114,6 +115,32 @@ public class FusionReactorTest {
               .thenExecuteAfter(5, () -> helper.setBlock(REFORM_X, REFORM_Y, REFORM_Z, GeneratorsBlocks.FUSION_REACTOR_FRAME.defaultState()))
               .thenWaitUntil(() -> formedReactor(helper))
               .thenExecute(() -> assertCoolingCapacity(helper, formedReactor(helper), "after reforming"))
+              .thenSucceed()
+        );
+    }
+
+    @GameTest
+    @TestHolder(description = "Tests that a fusion reactor whose casing is colder than its surroundings leaves its water alone.")
+    public static void coldReactorKeepsWater(final DynamicTest test) {
+        registerReactor(test);
+        test.onGameTest(MekGameTestHelper.class, helper -> helper.startSequence()
+              .thenWaitUntil(() -> formedReactor(helper))
+              .thenExecute(() -> {
+                  FusionReactorMultiblockData multiblock = formedReactor(helper);
+                  IHeatCapacitor casing = multiblock.getHeatCapacitor();
+                  double heat = casing.getHeat();
+                  multiblock.waterTank.setContents(FluidResource.of(Fluids.WATER), 100, null);
+                  casing.setHeat(0, null);
+                  //Tick it here and warm it up again at once: an exception in the tick of the controller would stop the server, and all other tests
+                  try {
+                      multiblock.tick(helper.getLevel());
+                  } catch (RuntimeException e) {
+                      helper.fail("A cold reactor can't tick: " + e);
+                  } finally {
+                      casing.setHeat(heat, null);
+                  }
+                  helper.assertValueEqual(multiblock.waterTank.amountAsInt(), 100, "water after a tick with a cold casing");
+              })
               .thenSucceed()
         );
     }
