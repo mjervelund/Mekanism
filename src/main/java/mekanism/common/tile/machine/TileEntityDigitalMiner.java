@@ -97,12 +97,19 @@ import net.minecraft.world.item.Items;
 import net.minecraft.world.item.component.BlockItemStateProperties;
 import net.minecraft.world.item.enchantment.Enchantment;
 import net.minecraft.world.item.enchantment.Enchantments;
+import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.BedBlock;
 import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.DoorBlock;
+import net.minecraft.world.level.block.DoublePlantBlock;
 import net.minecraft.world.level.block.LevelEvent;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.BedPart;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
+import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
 import net.minecraft.world.level.gameevent.GameEvent;
 import net.minecraft.world.level.redstone.Redstone;
 import net.minecraft.world.level.storage.ValueInput;
@@ -503,8 +510,8 @@ public class TileEntityDigitalMiner extends TileEntityMekanism implements IChunk
                 BlockPos pos = getOffsetForIndex(startingPos, diameter, index);
                 BlockState state = WorldUtils.getBlockStateIfLoaded(level, pos);
                 if (state != null) {
-                    if (!state.isAir() && !state.is(MekanismTags.Blocks.MINER_BLACKLIST)) {
-                        //Make sure the block is loaded and is not air, and is not in the blacklist of blocks the miner can break
+                    if (canBreakBlock(level, pos, state)) {
+                        //Make sure the block is loaded, and rerun all the checks of the search, as the block might have changed since,
                         // then check if the block matches one of our filters
                         MinerFilter<?> matchingFilter = null;
                         for (MinerFilter<?> filter : filterManager.getEnabledFilters()) {
@@ -1268,6 +1275,25 @@ public class TileEntityDigitalMiner extends TileEntityMekanism implements IChunk
         List<ItemStack> drops = WorldUtils.getDrops(state, level, pos, WorldUtils.getTileEntity(level, pos), dummy, stack);
         dummy.cleanupFakePlayer(level);
         return drops;
+    }
+
+    public static boolean canBreakBlock(BlockGetter level, BlockPos pos, BlockState state) {
+        return !shouldSkipState(state) && state.getDestroySpeed(level, pos) >= 0;
+    }
+
+    private static boolean shouldSkipState(BlockState state) {
+        if (state.isAir() || state.is(MekanismTags.Blocks.MINER_BLACKLIST) || state.is(MekanismBlocks.BOUNDING_BLOCK) || MekanismUtils.isLiquidBlock(state.getBlock())) {
+            return true;
+        }
+        // Special cased vanilla blocks that only have one state actually have the drop and the other one just causes it to break. This includes things like two tall
+        // flowers, beds, and doors. If a data pack modifies the loot table so that the "secondary" block also provides drops those will then be handled by the fallback
+        // we have for collecting any drops that happen from breaking the block.
+        if (state.getBlock() instanceof BedBlock) {
+            return state.getValue(BlockStateProperties.BED_PART) == BedPart.FOOT;
+        } else if (state.getBlock() instanceof DoorBlock || state.getBlock() instanceof DoublePlantBlock) {
+            return state.getValue(BlockStateProperties.DOUBLE_BLOCK_HALF) == DoubleBlockHalf.UPPER;
+        }
+        return false;
     }
 
     //Methods relating to IComputerTile
