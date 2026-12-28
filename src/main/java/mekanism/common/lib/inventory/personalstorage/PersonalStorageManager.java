@@ -12,6 +12,7 @@ import mekanism.api.IContentsListener;
 import mekanism.api.inventory.IInventorySlot;
 import mekanism.api.security.IItemSecurityUtils;
 import mekanism.common.Mekanism;
+import mekanism.common.component.containers.type.ContainerType;
 import mekanism.common.inventory.slot.BasicInventorySlot;
 import mekanism.common.registries.MekanismDataComponents;
 import mekanism.common.util.ItemAccessUtils;
@@ -91,6 +92,28 @@ public class PersonalStorageManager {
             return data.getOrAddInventory(inventoryId);
         }
         return null;
+    }
+
+    /// Only call on the server. Stores a copy of the given contents
+    ///
+    /// @param inventoryId Personal storage inventory id
+    /// @param owner       The owner of the stack that has the id
+    /// @param contents    Contents to copy
+    ///
+    /// @implNote Not part of any transaction: this is for blocks that are gone, which can't be rolled back either
+    public static void storeContents(UUID inventoryId, UUID owner, List<IInventorySlot> contents) {
+        if (ContainerType.ITEM.areContainersEmpty(contents)) {
+            return;
+        }
+        AbstractPersonalStorageItemInventory inventory = getInventoryForUnchecked(inventoryId, owner);
+        if (inventory != null) {
+            List<IInventorySlot> slots = inventory.getContainers();
+            //Best effort at copying if for some unknown reason the list sizes don't match
+            int size = Math.min(contents.size(), slots.size());
+            for (int i = 0; i < size; i++) {
+                slots.get(i).copyContents(contents.get(i), null);
+            }
+        }
     }
 
     public static boolean createInventoryFor(ItemAccess itemAccess, List<IInventorySlot> contents, TransactionContext transaction) {
