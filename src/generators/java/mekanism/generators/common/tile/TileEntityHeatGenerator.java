@@ -33,6 +33,7 @@ import mekanism.common.inventory.container.MekanismContainer;
 import mekanism.common.inventory.container.sync.SyncableDouble;
 import mekanism.common.inventory.container.sync.SyncableInt;
 import mekanism.common.inventory.slot.EnergyInventorySlot;
+import mekanism.common.lib.transaction.SimpleDoubleJournal;
 import mekanism.common.util.EnumUtils;
 import mekanism.common.util.MekanismUtils;
 import mekanism.common.util.WorldUtils;
@@ -82,6 +83,7 @@ public class TileEntityHeatGenerator extends TileEntityGenerator {
     private int lavaSides = -1;
     private double lastTransferLoss;
     private double lastEnvironmentLoss;
+    private final SimpleDoubleJournal partialEnergy = new SimpleDoubleJournal();
 
     @UnknownNullability//Initialized via getInitialHeatCapacitors
     @WrappingComputerMethod(wrapper = ComputerHeatCapacitorWrapper.class, methodNames = "getTemperature", docPlaceholder = "generator")
@@ -208,8 +210,20 @@ public class TileEntityHeatGenerator extends TileEntityGenerator {
         double carnotEfficiency = 1 - Math.min(ambientTemp, temp) / Math.max(ambientTemp, temp);
         double heatLost = THERMAL_EFFICIENCY * (temp - ambientTemp);
         heatCapacitor.handleHeat(-heatLost, transaction);
-        int energyFromHeat = MathUtils.clampToInt(Math.abs(heatLost) * carnotEfficiency);
-        energyContainer().insert(Math.min(energyFromHeat, MAX_PRODUCTION.getAsInt()), transaction, AutomationType.INTERNAL);
+        int maxProduction = MAX_PRODUCTION.getAsInt();
+        double energy = Math.min(Math.abs(heatLost) * carnotEfficiency, maxProduction);
+        if (energy > 0 && !EnergyHandlerUtil.isFull(energyContainer())) {
+            double totalEnergy = partialEnergy.value + energy;
+            int energyFromHeat = Math.min(MathUtils.clampToInt(totalEnergy), maxProduction);
+            double remainder = energyFromHeat == maxProduction ? 0 : totalEnergy - energyFromHeat;
+            if (energyFromHeat > 0) {
+                int inserted = energyContainer().insert(energyFromHeat, transaction, AutomationType.INTERNAL);
+                if (inserted < energyFromHeat) {
+                    remainder = 0;
+                }
+            }
+            partialEnergy.set(remainder, transaction);
+        }
         return super.simulate(transaction);
     }
 

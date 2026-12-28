@@ -2,13 +2,19 @@ package mekanism.common.tests.qio;
 
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
+import java.util.UUID;
 import java.util.function.Supplier;
+import mekanism.api.security.SecurityMode;
 import mekanism.common.content.qio.QIOFrequency;
+import mekanism.common.content.qio.filter.QIOItemStackFilter;
+import mekanism.common.lib.frequency.Frequency.FrequencyIdentity;
+import mekanism.common.lib.frequency.FrequencyTypes;
 import mekanism.common.registries.MekanismBlocks;
 import mekanism.common.tests.MekanismTests;
 import mekanism.common.tests.helpers.QIOGameTestHelper;
 import mekanism.common.tests.util.StructureBuilderUtils;
 import mekanism.common.tile.qio.TileEntityQIOExporter;
+import net.minecraft.SharedConstants;
 import net.minecraft.core.Direction;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.Container;
@@ -65,6 +71,58 @@ public class QIOExporterTest {
                   }
                   helper.assertTrue(inChest == 3, "Expected 3 items in the chest, found " + inChest);
               }).thenSucceed();
+    }
+
+    private static final String DRIVE_EXPORTER_TRANSPORTER = MekanismTests.MODID + ":qio_drive_exporter_transporter";
+    //Drive array at (0,0,0), an exporter at (1,1,0) on top of a transporter at (1,0,0) that leads into a barrel at (2,0,0)
+    @RegisterStructureTemplate(DRIVE_EXPORTER_TRANSPORTER)
+    public static final Supplier<StructureTemplate> DRIVE_EXPORTER_TRANSPORTER_TEMPLATE = StructureTemplateBuilder.lazy(3, 2, 1, builder -> builder
+          .set(0, 0, 0, MekanismBlocks.QIO_DRIVE_ARRAY.defaultState(), StructureBuilderUtils.withDrive())
+          .set(1, 0, 0, MekanismBlocks.BASIC_LOGISTICAL_TRANSPORTER.defaultState())
+          .set(2, 0, 0, Blocks.BARREL.defaultBlockState())
+          .set(1, 1, 0, MekanismBlocks.QIO_EXPORTER.defaultState())
+    );
+
+    @GameTest(template = DRIVE_EXPORTER_TRANSPORTER, setupTicks = SharedConstants.TICKS_PER_SECOND)
+    @TestHolder(description = "Tests that an exporter with a filter for an item the frequency does not hold sends nothing into a transporter instead of throwing (#8697).")
+    public static void testFilterForMissingItemIntoTransporter(final QIOGameTestHelper helper) {
+        helper.startWithFrequency()
+              .thenExecute(helper::addDrives)
+              .thenExecute(frequency -> {
+                  helper.testInsert(frequency, ItemResource.of(Items.DIRT), 1, true);
+                  TileEntityQIOExporter exporter = helper.getBlockEntity(1, 1, 0, TileEntityQIOExporter.class);
+                  exporter.setFacing(Direction.UP);
+              })
+              //Let the transporter notice that the exporter faces it now
+              .thenIdle(5)
+              .thenExecute(frequency -> {
+                  TileEntityQIOExporter exporter = helper.getBlockEntity(1, 1, 0, TileEntityQIOExporter.class);
+                  QIOItemStackFilter filter = new QIOItemStackFilter();
+                  filter.setItemType(ItemResource.of(Items.STONE));
+                  exporter.getFilterManager().addFilter(filter);
+                  tryEject(helper, exporter, frequency);
+                  helper.assertTrue(frequency.getStored(ItemResource.of(Items.DIRT)) == 1, "Expected the dirt to stay in the frequency");
+                  //Make sure the setup reaches the transporter: an item the frequency does hold is sent
+                  QIOItemStackFilter dirt = new QIOItemStackFilter();
+                  dirt.setItemType(ItemResource.of(Items.DIRT));
+                  exporter.getFilterManager().addFilter(dirt);
+                  tryEject(helper, exporter, frequency);
+                  helper.assertTrue(frequency.getStored(ItemResource.of(Items.DIRT)) == 0, "Expected the dirt to go into the transporter");
+              }).thenSucceed();
+    }
+
+    @GameTest(template = DRIVE_EXPORTER_CHEST)
+    @TestHolder(description = "Tests that a deleted frequency is gone for a block at once, not only after the block ticked (#8698).")
+    public static void testDeletedFrequencyIsNotReturned(final QIOGameTestHelper helper) {
+        helper.startSequence().thenExecute(() -> {
+            TileEntityQIOExporter exporter = helper.getBlockEntity(1, 1, 0, TileEntityQIOExporter.class);
+            UUID owner = UUID.randomUUID();
+            FrequencyIdentity identity = new FrequencyIdentity("deleted_frequency_test", SecurityMode.PUBLIC, owner);
+            exporter.setFrequency(FrequencyTypes.QIO, identity, owner);
+            helper.assertTrue(exporter.getFrequency(FrequencyTypes.QIO) != null, "Expected the exporter to have a frequency");
+            FrequencyTypes.QIO.getLookup(identity, owner).remove(identity.key(), owner);
+            helper.assertTrue(exporter.getFrequency(FrequencyTypes.QIO) == null, "Expected no frequency right after it was deleted");
+        }).thenSucceed();
     }
 
     private static void tryEject(QIOGameTestHelper helper, TileEntityQIOExporter exporter, QIOFrequency frequency) {
