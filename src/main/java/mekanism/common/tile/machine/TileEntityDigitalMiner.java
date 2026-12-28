@@ -97,12 +97,19 @@ import net.minecraft.world.item.Items;
 import net.minecraft.world.item.component.BlockItemStateProperties;
 import net.minecraft.world.item.enchantment.Enchantment;
 import net.minecraft.world.item.enchantment.Enchantments;
+import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.BedBlock;
 import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.DoorBlock;
+import net.minecraft.world.level.block.DoublePlantBlock;
 import net.minecraft.world.level.block.LevelEvent;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.BedPart;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
+import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
 import net.minecraft.world.level.gameevent.GameEvent;
 import net.minecraft.world.level.redstone.Redstone;
 import net.minecraft.world.level.storage.ValueInput;
@@ -133,6 +140,8 @@ public class TileEntityDigitalMiner extends TileEntityMekanism implements IChunk
     private static final boolean DEFAULT_SILK_TOUCH = false;
     private static final int DEFAULT_MIN_Y = 0;
     private static final int DEFAULT_MAX_Y = DEFAULT_MIN_Y + DEFAULT_HEIGHT_RANGE;
+    /// How many blocks that the replacement stack can't be placed at get skipped in a single attempt to mine
+    private static final int MAX_INVALID_REPLACEMENTS = 64;
 
     @SuppressWarnings({"unchecked", "rawtypes"})
     private final SortableFilterManager<MinerFilter<?>> filterManager = new SortableFilterManager<MinerFilter<?>>((Class) MinerFilter.class, this::markForSave, this::getLevel);
@@ -470,6 +479,7 @@ public class TileEntityDigitalMiner extends TileEntityMekanism implements IChunk
         BlockPos startingPos = getStartingPos();
         int diameter = getDiameter();
         long target = targetChunk == null ? ChunkPos.INVALID_CHUNK_POS : targetChunk.pack();
+        int invalidReplacements = 0;
         for (ObjectIterator<Long2ObjectMap.Entry<BitSet>> iterator = Long2ObjectMaps.fastIterator(oresToMine); iterator.hasNext(); ) {
             Long2ObjectMap.Entry<BitSet> entry = iterator.next();
             long chunk = entry.getLongKey();
@@ -503,8 +513,8 @@ public class TileEntityDigitalMiner extends TileEntityMekanism implements IChunk
                 BlockPos pos = getOffsetForIndex(startingPos, diameter, index);
                 BlockState state = WorldUtils.getBlockStateIfLoaded(level, pos);
                 if (state != null) {
-                    if (!state.isAir() && !state.is(MekanismTags.Blocks.MINER_BLACKLIST)) {
-                        //Make sure the block is loaded and is not air, and is not in the blacklist of blocks the miner can break
+                    if (canBreakBlock(level, pos, state)) {
+                        //Make sure the block is loaded, and rerun all the checks of the search, as the block might have changed since,
                         // then check if the block matches one of our filters
                         MinerFilter<?> matchingFilter = null;
                         for (MinerFilter<?> filter : filterManager.getEnabledFilters()) {
@@ -519,36 +529,48 @@ public class TileEntityDigitalMiner extends TileEntityMekanism implements IChunk
                             try (Transaction subTransaction = Transaction.open(transaction)) {
                                 //If we can, then validate we can fit the drops and try to see if we can replace it properly as well
                                 List<ItemStack> drops = getDrops(level, state, pos, subTransaction);
-                                if (tryInsert(drops, subTransaction)) {
-                                    Mekanism.worldTickHandler.fallbackItemCollector = overflowCollector;
-                                    //Validate if we can replace the block with the replace stack that we will extract
-                                    if (setReplace(level, state, pos, matchingFilter, subTransaction)) {
-                                        //Try to add any drops that might have been caused by breaking the block but didn't show up in the loot table.
-                                        // This mainly will be the case for some single block multiblocks and also for storage containers like chests
-                                        tryAddOverflow(subTransaction);
-                                        //Commit the transaction to actually insert the items that we checked if we could fit
-                                        // and to actually remove the item we tried to use to replace the block
-                                        subTransaction.commit();
-                                        missingStack = ItemStack.EMPTY;
-                                        level.levelEvent(LevelEvent.PARTICLES_AND_SOUND_DESTROY_BLOCK, pos, Block.getId(state));
-                                        //Remove the block from our list of blocks to mine, and reduce the number of blocks we have to mine
-                                        cachedToMine--;
-                                        chunkToMine.clear(index);
-                                        if (chunkToMine.isEmpty()) {
-                                            // if we are out of stored elements then we remove this chunk and continue to check other chunks
-                                            // remove it so that we don't have to check the chunk next time around
-                                            iterator.remove();
-                                            // we no longer have a chunk we are targeting, so remove it. We might get a new chunk to target
-                                            // next time we try to mine but there is no reason to keep the old chunk in memory in the meantime
-                                            updateTargetChunk(null);
-                                        }
-                                    }
-                                    //Reset the global fallback collector to null as we are done collecting for this miner and block
-                                    Mekanism.worldTickHandler.fallbackItemCollector = null;
+                                if (!tryInsert(drops, subTransaction)) {
+                                    //We have no room to store the mined blocks, so there is no reason to continue checking
+                                    return;
                                 }
+                                Mekanism.worldTickHandler.fallbackItemCollector = overflowCollector;
+                                //Validate if we can replace the block with the replace stack that we will extract
+                                ReplaceResult replaceResult = setReplace(level, state, pos, matchingFilter, subTransaction);
+                                if (replaceResult == ReplaceResult.SUCCESS) {
+                                    //Try to add any drops that might have been caused by breaking the block but didn't show up in the loot table.
+                                    // This mainly will be the case for some single block multiblocks and also for storage containers like chests
+                                    tryAddOverflow(subTransaction);
+                                    //Commit the transaction to actually insert the items that we checked if we could fit
+                                    // and to actually remove the item we tried to use to replace the block
+                                    subTransaction.commit();
+                                    missingStack = ItemStack.EMPTY;
+                                    level.levelEvent(LevelEvent.PARTICLES_AND_SOUND_DESTROY_BLOCK, pos, Block.getId(state));
+                                    //Remove the block from our list of blocks to mine, and reduce the number of blocks we have to mine
+                                    cachedToMine--;
+                                    chunkToMine.clear(index);
+                                    if (chunkToMine.isEmpty()) {
+                                        // if we are out of stored elements then we remove this chunk and continue to check other chunks
+                                        // remove it so that we don't have to check the chunk next time around
+                                        iterator.remove();
+                                        // we no longer have a chunk we are targeting, so remove it. We might get a new chunk to target
+                                        // next time we try to mine but there is no reason to keep the old chunk in memory in the meantime
+                                        updateTargetChunk(null);
+                                    }
+                                }
+                                //Reset the global fallback collector to null as we are done collecting for this miner and block
+                                Mekanism.worldTickHandler.fallbackItemCollector = null;
+                                if (replaceResult != ReplaceResult.NOT_VALID_FOR_POSITION) {
+                                    //We mined the block or are missing the stack we need to replace this one. Exit and wait for the stack or our next mining
+                                    // Note: If the item isn't valid for this position but is required for replacement, we just continue and act as if this block can't
+                                    // be mined
+                                    return;
+                                } else if (MekanismAPI.debug) {
+                                    Mekanism.logger.error("Replacement stack not valid for placement at {} {}", level.dimension().identifier(), pos);
+                                }
+                                //We have the stack, it just doesn't fit here
+                                missingStack = ItemStack.EMPTY;
+                                invalidReplacements++;
                             }
-                            //Exit out. We either mined the block or don't have room so there is no reason to continue checking
-                            return;
                         } else if (MekanismAPI.debug) {
                             Mekanism.logger.error("Filter failed or can't mine: {} @ {} {}", state, level.dimension().identifier(), pos);
                         }
@@ -565,7 +587,14 @@ public class TileEntityDigitalMiner extends TileEntityMekanism implements IChunk
                 if (chunkToMine.isEmpty()) {
                     // if we are out of stored elements then we remove this chunk and continue to check other chunks
                     iterator.remove();
+                    if (invalidReplacements >= MAX_INVALID_REPLACEMENTS) {
+                        updateTargetChunk(null);
+                        return;
+                    }
                     break;
+                } else if (invalidReplacements >= MAX_INVALID_REPLACEMENTS) {
+                    //Working out the drops for each of these blocks is not free, so continue with the rest of them the next time we try to mine
+                    return;
                 }
                 // if we still have elements in this chunk that can potentially be mined, decrement our index
                 // to the previous one and attempt to mine it
@@ -577,29 +606,35 @@ public class TileEntityDigitalMiner extends TileEntityMekanism implements IChunk
     }
 
     /// @param filter Filter that was matched, if in inverse mode this will be null
-    ///
-    /// @return false if unsuccessful
-    private boolean setReplace(ServerLevel level, BlockState state, BlockPos pos, @Nullable MinerFilter<?> filter, TransactionContext transaction) {
-        Item replaceTarget;
+    private ReplaceResult setReplace(ServerLevel level, BlockState state, BlockPos pos, @Nullable MinerFilter<?> filter, TransactionContext transaction) {
+        BlockState newState;
         ItemStack stack;
-        if (filter == null) {
-            stack = getReplace(level, replaceTarget = inverseReplaceTarget, this::inverseReplaceTargetMatches, transaction);
-        } else {
-            stack = getReplace(level, replaceTarget = filter.replaceTarget, filter::replaceTargetMatches, transaction);
-        }
-        if (stack.isEmpty()) {
-            if (replaceTarget == Items.AIR || (filter == null && !inverseRequiresReplacement) || (filter != null && !filter.requiresReplacement)) {
-                level.removeBlock(pos, false);
-                level.gameEvent(GameEvent.BLOCK_DESTROY, pos, GameEvent.Context.of(null, state));
-                return true;
+        try (Transaction subTransaction = Transaction.open(transaction)) {
+            Item replaceTarget;
+            if (filter == null) {
+                stack = getReplace(level, replaceTarget = inverseReplaceTarget, this::inverseReplaceTargetMatches, subTransaction);
+            } else {
+                stack = getReplace(level, replaceTarget = filter.replaceTarget, filter::replaceTargetMatches, subTransaction);
             }
-            missingStack = new ItemStack(replaceTarget);
-            return false;
-        }
-        BlockState newState = getStateForPlacement(level, stack, pos);
-        if (newState == null || !newState.canSurvive(level, pos)) {
-            //If the spot is not a valid position for the block, then we return that we were unsuccessful
-            return false;
+            newState = stack.isEmpty() ? null : getStateForPlacement(level, stack, pos);
+            if (newState == null || !newState.canSurvive(level, pos)) {
+                if (replaceTarget == Items.AIR || (filter == null && !inverseRequiresReplacement) || (filter != null && !filter.requiresReplacement)) {
+                    //If there is no replace target, or we don't require replacement, just remove the block without performing any replacement
+                    // We allow the sub transaction to roll back as we aren't actually consuming the stack if there was one
+                    level.removeBlock(pos, false);
+                    level.gameEvent(GameEvent.BLOCK_DESTROY, pos, GameEvent.Context.of(null, state));
+                    return ReplaceResult.SUCCESS;
+                }
+                if (stack.isEmpty()) {
+                    //Note: We only mark the item as missing if we couldn't find the replacement. If we just couldn't place it we don't bother marking it as missing
+                    missingStack = new ItemStack(replaceTarget);
+                    return ReplaceResult.FAIL;
+                }
+                //If we have an item, but it isn't valid for placing there, then we return that we were unsuccessful
+                return ReplaceResult.NOT_VALID_FOR_POSITION;
+            }
+            //Commit the consumption of the replacement stack as we actually used it
+            subTransaction.commit();
         }
         //TODO: We may want to evaluate at some point doing this with our fake player so that it is fired as the "cause"?
         level.gameEvent(GameEvent.BLOCK_DESTROY, pos, GameEvent.Context.of(null, state));
@@ -628,7 +663,7 @@ public class TileEntityDigitalMiner extends TileEntityMekanism implements IChunk
             placedState.getBlock().setPlacedBy(level, pos, placedState, null, stack);
         }
         level.gameEvent(GameEvent.BLOCK_PLACE, pos, GameEvent.Context.of(null, placedState));
-        return true;
+        return ReplaceResult.SUCCESS;
     }
 
     private boolean canMine(ServerLevel level, BlockState state, BlockPos pos) {
@@ -1270,6 +1305,25 @@ public class TileEntityDigitalMiner extends TileEntityMekanism implements IChunk
         return drops;
     }
 
+    public static boolean canBreakBlock(BlockGetter level, BlockPos pos, BlockState state) {
+        return !shouldSkipState(state) && state.getDestroySpeed(level, pos) >= 0;
+    }
+
+    private static boolean shouldSkipState(BlockState state) {
+        if (state.isAir() || state.is(MekanismTags.Blocks.MINER_BLACKLIST) || state.is(MekanismBlocks.BOUNDING_BLOCK) || MekanismUtils.isLiquidBlock(state.getBlock())) {
+            return true;
+        }
+        // Special cased vanilla blocks that only have one state actually have the drop and the other one just causes it to break. This includes things like two tall
+        // flowers, beds, and doors. If a data pack modifies the loot table so that the "secondary" block also provides drops those will then be handled by the fallback
+        // we have for collecting any drops that happen from breaking the block.
+        if (state.getBlock() instanceof BedBlock) {
+            return state.getValue(BlockStateProperties.BED_PART) == BedPart.FOOT;
+        } else if (state.getBlock() instanceof DoorBlock || state.getBlock() instanceof DoublePlantBlock) {
+            return state.getValue(BlockStateProperties.DOUBLE_BLOCK_HALF) == DoubleBlockHalf.UPPER;
+        }
+        return false;
+    }
+
     //Methods relating to IComputerTile
     @ComputerMethod(methodDescription = ComputerConstants.DESCRIPTION_GET_ENERGY_USAGE)
     long getEnergyUsage() {
@@ -1428,4 +1482,10 @@ public class TileEntityDigitalMiner extends TileEntityMekanism implements IChunk
         return filterManager.removeFilter(filter);
     }
     //End methods IComputerTile
+
+    private enum ReplaceResult {
+        SUCCESS,
+        FAIL,
+        NOT_VALID_FOR_POSITION
+    }
 }
