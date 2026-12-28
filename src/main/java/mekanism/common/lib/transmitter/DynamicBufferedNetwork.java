@@ -3,6 +3,7 @@ package mekanism.common.lib.transmitter;
 import it.unimi.dsi.fastutil.longs.LongIterator;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import it.unimi.dsi.fastutil.longs.LongSet;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
 import java.util.UUID;
@@ -33,6 +34,9 @@ public abstract class DynamicBufferedNetwork<ACCEPTOR, NETWORK extends DynamicBu
     protected boolean needsUpdate;
     private boolean forceScaleUpdate;
     private long lastSaveShareWriteTime;
+    /// What the save shares of the transmitters that are still here add up to, or `null` if that is not known. See [#validateSaveShares].
+    @Nullable
+    private BUFFER saveShareContents;
     private long lastMarkDirtyTime;
     public float currentScale;
     //Save dirty limiting (see #limitsSaveDirtying): a new network (any split or merge creates one) always marks its chunks once
@@ -70,6 +74,7 @@ public abstract class DynamicBufferedNetwork<ACCEPTOR, NETWORK extends DynamicBu
     @Override
     protected void addTransmitterFromCommit(TRANSMITTER transmitter) {
         super.addTransmitterFromCommit(transmitter);
+        saveShareContents = null;
         chunks.add(ChunkPos.pack(transmitter.getBlockPos()));
         //Update the capacity here, to make sure that we can actually absorb the buffer properly
         capacity = MathUtils.addClamped(capacity, transmitter.getCapacity());
@@ -99,6 +104,7 @@ public abstract class DynamicBufferedNetwork<ACCEPTOR, NETWORK extends DynamicBu
     @Override
     public List<TRANSMITTER> adoptTransmittersAndAcceptorsFrom(NETWORK net) {
         List<TRANSMITTER> transmittersToUpdate = super.adoptTransmittersAndAcceptorsFrom(net);
+        saveShareContents = null;
         chunks.addAll(net.chunks);
         //Update the capacity
         updateCapacity();
@@ -120,6 +126,7 @@ public abstract class DynamicBufferedNetwork<ACCEPTOR, NETWORK extends DynamicBu
     @Override
     protected void onTransmittersRemoved(List<TRANSMITTER> gone) {
         super.onTransmittersRemoved(gone);
+        saveShareContents = null;
         LongSet goneChunks = new LongOpenHashSet();
         long goneCapacity = 0;
         for (TRANSMITTER transmitter : gone) {
@@ -219,32 +226,72 @@ public abstract class DynamicBufferedNetwork<ACCEPTOR, NETWORK extends DynamicBu
         return false;
     }
 
+    /// Makes sure that the save shares of the transmitters add up to what the network stores right now, so that transmitters can take their share.
+    ///
+    /// The shares are only computed again if the contents changed since the last time, or in a new tick. It is not enough to look at the tick: a chunk
+    /// may get saved before the network emits in the same tick, and while the server stops all chunks unload without the game time moving on.
     public final void validateSaveShares(TRANSMITTER triggerTransmitter, @Nullable TransactionContext transaction) {
-        if (world == null) {
-            //If the world is null, try falling back to the trigger transmitter's world.
-            // Note: This also in theory could be null, so we double-check it is not before grabbing the game time
-            world = triggerTransmitter.getLevel();
+        if (!areSaveSharesCurrent(triggerTransmitter)) {
+            computeSaveShares(triggerTransmitter, transaction);
         }
-        if (world != null && world.getGameTime() != lastSaveShareWriteTime) {
-            if (transaction == null && !saveShareRecomputeForced && limitsSaveDirtying() && !mayMarkForSave()
-                && !TransmitterNetworkRegistry.isInUnloadingChunk(triggerTransmitter)) {
+    }
+
+    /// Like [#validateSaveShares], for a transmitter that is being saved and stays in the network.
+    public final void validateSaveSharesForSave(TRANSMITTER triggerTransmitter) {
+        //The chunk stores the contents of right now: mark it again if they change later in the same tick
+        lastMarkDirtyTime = Long.MIN_VALUE;
+        if (!areSaveSharesCurrent(triggerTransmitter)) {
+            if (!saveShareRecomputeForced && limitsSaveDirtying() && !mayMarkForSave() && !TransmitterNetworkRegistry.isInUnloadingChunk(triggerTransmitter)) {
                 //Keep the shares of the last computation: the chunks of this network are not marked for saving right now, so a transmitter saved now
                 // is saved because something else in its chunk changed, and the shares it would write are not needed yet (see #limitsSaveDirtying).
                 // Each such save would otherwise recompute the shares of the whole network. The last computed shares still add up to what the network
                 // stored back then, and whenever the chunks get marked (or one unloads, or the server stops) the shares are computed again first.
                 return;
             }
-            saveShareRecomputeForced = false;
-            lastSaveShareWriteTime = world.getGameTime();
-            if (transaction == null && updateSaveSharesDirect(triggerTransmitter)) {
-                //Nothing outer can roll the shares back, so they were computed without a transaction
-                return;
-            }
+            computeSaveShares(triggerTransmitter, null);
+        }
+    }
+
+    private boolean areSaveSharesCurrent(TRANSMITTER triggerTransmitter) {
+        if (world == null) {
+            //If the world is null, try falling back to the trigger transmitter's world.
+            // Note: This also in theory could be null, so we double-check it is not before grabbing the game time
+            world = triggerTransmitter.getLevel();
+        }
+        return world == null || world.getGameTime() == lastSaveShareWriteTime && getBuffer().equals(saveShareContents);
+    }
+
+    private void computeSaveShares(TRANSMITTER triggerTransmitter, @Nullable TransactionContext transaction) {
+        saveShareRecomputeForced = false;
+        lastSaveShareWriteTime = world.getGameTime();
+        //Note: If nothing outer can roll the shares back, they may get computed without a transaction
+        if (transaction != null || !updateSaveSharesDirect(triggerTransmitter)) {
             try (Transaction subTransaction = Transaction.open(transaction)) {
                 updateSaveShares(triggerTransmitter, subTransaction);
                 subTransaction.commit();
             }
         }
+        saveShareContents = getBuffer();
+    }
+
+    /// Called when a transmitter took its share out of the network.
+    ///
+    /// @param before What the network stored before that.
+    public final void onShareTaken(BUFFER before) {
+        //What is left is what the shares of the others add up to, unless they did not match before either
+        saveShareContents = before.equals(saveShareContents) ? getBuffer() : null;
+    }
+
+    /// The transmitters that did not take their share yet. One that did stays in the network until the end of the tick, or for good if the server is
+    /// stopping, and must not get another share: its chunk was already saved.
+    protected final List<TRANSMITTER> getTransmittersForShares() {
+        List<TRANSMITTER> transmitters = new ArrayList<>(transmittersSize());
+        for (TRANSMITTER transmitter : getTransmitters()) {
+            if (!transmitter.hasTakenShare()) {
+                transmitters.add(transmitter);
+            }
+        }
+        return transmitters;
     }
 
     public void markDirty() {
@@ -260,15 +307,7 @@ public abstract class DynamicBufferedNetwork<ACCEPTOR, NETWORK extends DynamicBu
 
     private void markChunksForSave() {
         if (limitsSaveDirtying()) {
-            //Note: Only mark chunks that are there right now. WorldUtils#markChunkDirty would wait for (and so load in the middle of our tick) a chunk
-            // of the network that is currently being loaded again, as this also runs at the end of the server tick and not only from content changes
-            for (LongIterator iterator = chunks.iterator(); iterator.hasNext(); ) {
-                long chunk = iterator.nextLong();
-                LevelChunk levelChunk = world.getChunkSource().getChunkNow(ChunkPos.getX(chunk), ChunkPos.getZ(chunk));
-                if (levelChunk != null) {
-                    levelChunk.markUnsaved();
-                }
-            }
+            markLoadedChunksForSave();
             saveMarkForced = false;
             saveMarkDeferred = false;
             lastSaveMarkTime = world.getGameTime();
@@ -277,6 +316,18 @@ public abstract class DynamicBufferedNetwork<ACCEPTOR, NETWORK extends DynamicBu
             for (LongIterator iterator = chunks.iterator(); iterator.hasNext(); ) {
                 long chunk = iterator.nextLong();
                 WorldUtils.markChunkDirty(world, ChunkPos.getX(chunk), ChunkPos.getZ(chunk));
+            }
+        }
+    }
+
+    /// Note: Only marks chunks that are there right now. WorldUtils#markChunkDirty would wait for (and so load in the middle of our tick) a chunk
+    /// of the network that is currently being loaded again, as this also runs at the end of the server tick and not only from content changes
+    private void markLoadedChunksForSave() {
+        for (LongIterator iterator = chunks.iterator(); iterator.hasNext(); ) {
+            long chunk = iterator.nextLong();
+            LevelChunk levelChunk = world.getChunkSource().getChunkNow(ChunkPos.getX(chunk), ChunkPos.getZ(chunk));
+            if (levelChunk != null) {
+                levelChunk.markUnsaved();
             }
         }
     }
@@ -355,7 +406,12 @@ public abstract class DynamicBufferedNetwork<ACCEPTOR, NETWORK extends DynamicBu
         if (world != null && !isEmpty()) {
             lastSaveShareWriteTime = Long.MIN_VALUE;
             saveShareRecomputeForced = true;
-            markChunksForSave();
+            if (limitsSaveDirtying()) {
+                markChunksForSave();
+            } else {
+                //Shares that change while the chunks unload can't mark them anymore, as that would happen at the end of a tick that never comes
+                markLoadedChunksForSave();
+            }
         }
     }
 
