@@ -50,6 +50,11 @@ public class RecipeCacheLookupMonitor<RECIPE extends MekanismRecipe<?, ?, ?>> im
         shouldUnpause = true;
     }
 
+    /// Checks if processing an idle machine again is guaranteed to not do anything as long as nothing in the machine changes.
+    public boolean isIdleRepeatable() {
+        return cachedRecipe == null || cachedRecipe.isIdleRepeatable();
+    }
+
     /// Helper that wraps [#updateAndProcess(HolderLookup.Provider)] inside of a brief check to calculate how much energy actually got used.
     public int updateAndProcess(HolderLookup.Provider registries, IEnergyContainer energyContainer) {
         //Copy this so that if it changes we still have the original amount. Don't bother making it a constant though as this way

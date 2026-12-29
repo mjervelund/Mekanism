@@ -195,6 +195,13 @@ public abstract class TileEntityMekanism extends CapabilityTileEntity implements
     //Variables for handling ITileRedstone
     //TODO: Move these to private variables?
     protected boolean redstone = false;
+    //Variables for skipping the checks of idle machines
+    private static final int REQUIRED_IDLE_CHECKS = 2;
+    private static final int MAX_IDLE_TICKS = 5 * SharedConstants.TICKS_PER_SECOND;
+    private int idleChecks;
+    private int idleChangeCount = -1;
+    private boolean idleRedstone;
+    private long nextIdleCheck;
     private boolean redstoneLastTick = false;
     /// This machine's current RedstoneControl type.
     private RedstoneControl controlType = RedstoneControl.DISABLED;
@@ -674,6 +681,39 @@ public abstract class TileEntityMekanism extends CapabilityTileEntity implements
     /// @return how many game ticks the current server tick stands for: 1, unless [#skipServerTick(ServerLevel)] skipped the ticks before it.
     protected int serverTickSpan() {
         return 1;
+    }
+
+    /// Checks if the part of the server tick that depends on nothing but the contents and settings of this tile can be left out, because it already ran twice in a row
+    /// without anything changing before, during or in between. Everything that is dependent on the surroundings, like ejecting, has to be done regardless of this.
+    ///
+    /// @return `true` to skip; if this returns `false` [#idleCheckDone(ServerLevel, boolean)] has to be called afterwards.
+    protected final boolean canSkipIdleCheck(ServerLevel level) {
+        if (idleChecks < REQUIRED_IDLE_CHECKS) {
+            return false;
+        } else if (isUnchangedSinceIdleCheck() && level.getGameTime() < nextIdleCheck) {
+            return true;
+        }
+        idleChecks = 0;
+        return false;
+    }
+
+    /// Marks that the part of the tick that [#canSkipIdleCheck(ServerLevel)] is for was performed.
+    ///
+    /// @param repeatable `true` if doing the same again without anything having changed is guaranteed to have the same result, so there is nothing that is random.
+    protected final void idleCheckDone(ServerLevel level, boolean repeatable) {
+        if (!repeatable || getActive() || !isUnchangedSinceIdleCheck()) {
+            idleChecks = 0;
+        } else if (++idleChecks == REQUIRED_IDLE_CHECKS) {
+            //Check from time to time regardless, for things that don't notify us like changes to the config. Spread it based on the position so that it isn't the same tick for all
+            nextIdleCheck = level.getGameTime() + MAX_IDLE_TICKS + (worldPosition.hashCode() & 31);
+        }
+        idleChangeCount = getChangeCount();
+        idleRedstone = redstone;
+    }
+
+    private boolean isUnchangedSinceIdleCheck() {
+        //Note: With a player looking at the machine we always do everything, as then all errors get checked for the warnings
+        return idleChangeCount == getChangeCount() && idleRedstone == redstone && playersUsing.isEmpty() && !Mekanism.worldTickHandler.flushTagAndRecipeCaches;
     }
 
     public void open(Player player) {

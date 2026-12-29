@@ -100,8 +100,12 @@ public abstract class TileEntityElectricMachine<BOOK_CATEGORY, BOOK_INFO extends
     @Override
     protected boolean onUpdateServer(ServerLevel level) {
         boolean sendUpdatePacket = super.onUpdateServer(level);
+        if (canSkipIdleCheck(level)) {
+            return sendUpdatePacket;
+        }
         energySlot.fillContainerOrConvert(null);
         recipeCacheLookupMonitor.updateAndProcess(level.registryAccess());
+        idleCheckDone(level, recipeCacheLookupMonitor.isIdleRepeatable());
         return sendUpdatePacket;
     }
 
