@@ -4,6 +4,7 @@ import it.unimi.dsi.fastutil.longs.LongLinkedOpenHashSet;
 import it.unimi.dsi.fastutil.longs.LongSet;
 import it.unimi.dsi.fastutil.objects.ReferenceOpenHashSet;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
@@ -314,9 +315,14 @@ public class NetworkSaveShareTest {
         if (data == null) {
             throw helper.assertionException("No saved data for chunk " + chunk);
         }
+        Set<BlockPos> line = new HashSet<>();
+        for (int x = 0; x < LENGTH; x++) {
+            line.add(helper.absolutePos(new BlockPos(x, 0, 0)));
+        }
         long amount = 0;
         for (Tag tag : data.getListOrEmpty("block_entities")) {
-            if (tag instanceof CompoundTag blockEntity) {
+            //Note: Only the line itself, other tests may have left machines that store something in the same chunk
+            if (tag instanceof CompoundTag blockEntity && line.contains(new BlockPos(blockEntity.getIntOr("x", 0), blockEntity.getIntOr("y", 0), blockEntity.getIntOr("z", 0)))) {
                 amount += savedAmount(blockEntity);
             }
         }
