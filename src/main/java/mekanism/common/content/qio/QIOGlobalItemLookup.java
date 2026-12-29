@@ -2,14 +2,24 @@ package mekanism.common.content.qio;
 
 import com.google.common.collect.BiMap;
 import com.google.common.collect.HashBiMap;
+import com.mojang.datafixers.util.Pair;
 import com.mojang.serialization.Codec;
+import com.mojang.serialization.DataResult;
+import com.mojang.serialization.Dynamic;
+import com.mojang.serialization.DynamicOps;
 import com.mojang.serialization.codecs.RecordCodecBuilder;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import mekanism.api.SerializationConstants;
 import mekanism.common.Mekanism;
+import mekanism.common.lib.UnreadableEntries;
 import net.minecraft.core.UUIDUtil;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.world.level.saveddata.SavedData;
@@ -44,10 +54,8 @@ public class QIOGlobalItemLookup {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(QIOGlobalItemLookup.class);
     static final Codec<QIOGlobalItemLookupDataHandler> CODEC = RecordCodecBuilder.create(instance -> instance.group(
-          Codec.unboundedMap(UUIDUtil.STRING_CODEC, ItemResource.CODEC)
-                .promotePartial(err -> LOGGER.error("Some QIO item data failed to load, items may be missing: {}", err))
-                .fieldOf(SerializationConstants.ITEMS)
-                .forGetter(it -> it.itemCache),
+          StoredTypes.CODEC.fieldOf(SerializationConstants.ITEMS)
+                .forGetter(it -> new StoredTypes(it.itemCache, it.unreadableTypes)),
           Codec.unboundedMap(UUIDUtil.STRING_CODEC, UUIDUtil.CODEC)
                 .promotePartial(err -> LOGGER.warn("Some QIO alias data failed to load, unmigrated items may be missing: {}", err))
                 .fieldOf(SerializationConstants.ALIASES)
@@ -59,6 +67,32 @@ public class QIOGlobalItemLookup {
           CODEC
     );
 
+    /// @param readable   Types by id
+    /// @param unreadable Types that can't be read (anymore), the way they are saved. We don't know what they are, but as long as we and the drives keep them, they are there
+    ///                   again if whatever is missing comes back.
+    private record StoredTypes(Map<UUID, ItemResource> readable, Map<String, Dynamic<?>> unreadable) {
+
+        private static final Codec<StoredTypes> CODEC = new Codec<>() {
+            @Override
+            public <T> DataResult<Pair<StoredTypes, T>> decode(DynamicOps<T> ops, T input) {
+                StoredTypes types = new StoredTypes(new LinkedHashMap<>(), new LinkedHashMap<>());
+                List<String> errors = new ArrayList<>();
+                return UnreadableEntries.readMap(ops, input, ItemResource.CODEC, types.readable, types.unreadable, errors::add).map(_ -> {
+                    if (!types.unreadable.isEmpty()) {
+                        LOGGER.error("{} of {} item types stored in the QIO can't be read. They and their amounts in the drives are kept, but can't be accessed until they can be read again. First error: {}. Ids: {}",
+                              types.unreadable.size(), types.unreadable.size() + types.readable.size(), UnreadableEntries.summary(errors), types.unreadable.keySet());
+                    }
+                    return Pair.of(types, ops.empty());
+                });
+            }
+
+            @Override
+            public <T> DataResult<T> encode(StoredTypes types, DynamicOps<T> ops, T prefix) {
+                return UnreadableEntries.writeMap(ops, ItemResource.CODEC, types.readable, types.unreadable);
+            }
+        };
+    }
+
     public static class QIOGlobalItemLookupDataHandler extends SavedData {
 
         //TODO - 1.19: Do we need to worry about synchronization for this map?
@@ -68,12 +102,19 @@ public class QIOGlobalItemLookup {
         private final BiMap<UUID, ItemResource> itemCache = HashBiMap.create();
         /// Map of "No longer valid" -> "New Id"
         private final Map<UUID, UUID> mergedIds;
+        /// Types that couldn't be read, see StoredTypes
+        private final Map<String, Dynamic<?>> unreadableTypes;
+        /// Ids found in a drive that we have no type for, to only log them once
+        private final Set<UUID> reportedUnknown = new HashSet<>();
 
         private QIOGlobalItemLookupDataHandler() {
+            unreadableTypes = Collections.emptyMap();
             mergedIds = Collections.emptyMap();
         }
 
-        private QIOGlobalItemLookupDataHandler(Map<UUID, ItemResource> loadedData, Map<UUID, UUID> loadedAliases) {
+        private QIOGlobalItemLookupDataHandler(StoredTypes storedTypes, Map<UUID, UUID> loadedAliases) {
+            Map<UUID, ItemResource> loadedData = storedTypes.readable();
+            unreadableTypes = storedTypes.unreadable();
             Map<UUID, UUID> aliases = new HashMap<>(loadedAliases);//make it mutable
             loadedData.forEach((uuid, item) -> {
                 try {
@@ -122,6 +163,15 @@ public class QIOGlobalItemLookup {
                 setDirty();
             }
             return uuid;
+        }
+
+        /// Called for ids that are stored in a drive but that we don't know the type of
+        void reportUnknown(Set<UUID> ids) {
+            int before = reportedUnknown.size();
+            reportedUnknown.addAll(ids);
+            if (reportedUnknown.size() != before) {
+                LOGGER.warn("A QIO drive holds {} item types that are unknown or can't be read. They stay in the drive, but can't be accessed: {}", ids.size(), ids);
+            }
         }
 
         public ItemResource getTypeByUUID(@Nullable UUID uuid) {
