@@ -27,7 +27,7 @@ public record PacketQIOItemViewerSlotPlace(int count) implements IMekanismPacket
 
     @Override
     public void handle(IPayloadContext context) {
-        if (context.player().containerMenu instanceof QIOItemViewerContainer container) {
+        if (context.player().containerMenu instanceof QIOItemViewerContainer container && container.stillValid(context.player())) {
             QIOFrequency freq = container.getFrequency();
             if (freq != null) {
                 ItemStack curStack = container.getCarried();

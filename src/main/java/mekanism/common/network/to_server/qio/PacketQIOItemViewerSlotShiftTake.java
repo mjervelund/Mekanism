@@ -33,7 +33,7 @@ public record PacketQIOItemViewerSlotShiftTake(UUID typeUUID) implements IMekani
     @Override
     public void handle(IPayloadContext context) {
         Player player = context.player();
-        if (player.containerMenu instanceof QIOItemViewerContainer container) {
+        if (player.containerMenu instanceof QIOItemViewerContainer container && container.stillValid(player)) {
             QIOFrequency freq = container.getFrequency();
             if (freq != null) {
                 ItemResource itemType = QIOGlobalItemLookup.instance().getTypeByUUID(typeUUID);
