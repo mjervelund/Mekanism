@@ -242,6 +242,9 @@ public class TileEntityElectrolyticSeparator extends TileEntityRecipeMachine<Ele
     @Override
     protected boolean onUpdateServer(ServerLevel level) {
         boolean sendUpdatePacket = super.onUpdateServer(level);
+        if (canSkipIdleCheck(level)) {
+            return sendUpdatePacket;
+        }
         energySlot.fillContainerOrConvert(null);
         fluidSlot.fillTankFromSlot(null);
 
@@ -251,6 +254,7 @@ public class TileEntityElectrolyticSeparator extends TileEntityRecipeMachine<Ele
 
         handleTank(leftTank, dumpLeft);
         handleTank(rightTank, dumpRight);
+        idleCheckDone(level, recipeCacheLookupMonitor.isIdleRepeatable());
         return sendUpdatePacket;
     }
 

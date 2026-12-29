@@ -234,6 +234,19 @@ public abstract class CachedRecipe<RECIPE extends MekanismRecipe<?, ?, ?>> {
         pausedForErrors = false;
     }
 
+    /// {@return `true` if this recipe was not able to process, and will not try again until [#unpauseErrors()] is called}
+    protected final boolean isPausedForErrors() {
+        return pausedForErrors;
+    }
+
+    /// Checks if a call to [#process()] that did not perform any operations is guaranteed to have the same result again as long as nothing changed in the holder. This is
+    /// not the case for recipes that make use of random numbers, as another try may succeed.
+    ///
+    /// @since 10.8.0
+    public boolean isIdleRepeatable() {
+        return true;
+    }
+
     /// Sets the number of operating ticks that have passed so far. This is used to allow [CachedRecipe] holders to persist and load recipe progress.
     ///
     /// @param operatingTicks Number of operating ticks that have passed.
