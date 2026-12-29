@@ -43,7 +43,7 @@ public record PacketQIOFillCraftingWindow(ResourceKey<Recipe<?>> recipeID, boole
     @Override
     public void handle(IPayloadContext context) {
         Player player = context.player();
-        if (player.containerMenu instanceof QIOItemViewerContainer container) {
+        if (player.containerMenu instanceof QIOItemViewerContainer container && container.stillValid(player)) {
             byte selectedCraftingGrid = container.getSelectedCraftingGrid(player.getUUID());
             if (selectedCraftingGrid == -1) {
                 Mekanism.logger.warn("Received transfer request from: {}, but they do not currently have a crafting window open.", player);
