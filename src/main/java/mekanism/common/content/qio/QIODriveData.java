@@ -1,7 +1,11 @@
 package mekanism.common.content.qio;
 
+import it.unimi.dsi.fastutil.objects.Object2LongLinkedOpenHashMap;
+import it.unimi.dsi.fastutil.objects.Object2LongMap;
+import it.unimi.dsi.fastutil.objects.Object2LongMaps;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.UUID;
 import mekanism.common.component.qio.DriveContents;
 import mekanism.common.component.qio.DriveMetadata;
 import mekanism.common.inventory.slot.QIODriveSlot;
@@ -16,15 +20,30 @@ public class QIODriveData extends SnapshotJournal<QIODriveData.Snapshot> {
     private final QIODriveKey key;
     private final IQIODriveCapacity capacity;
     private final Map<ItemResource, StoredAmountJournal> itemMap = new HashMap<>();
+    /// Contents we don't know the type of (the mod adding the item was removed, or the type can't be read for another reason). They can't be accessed, but take up room and
+    /// are saved with the drive, so that they are there again if the type can be read again.
+    private final Object2LongMap<UUID> unknownContents = new Object2LongLinkedOpenHashMap<>();
     private int itemTypes;
     private long itemCount;
+    private long unknownCount;
+    private final long countCapacity;
+    private final int typeCapacity;
 
     public QIODriveData(QIODriveKey key, ItemResource driveData, DriveMetadata driveMetadata) {
         this.key = key;
         // load capacity values
         capacity = driveMetadata.capacity();
         // load item map from drive stack
-        driveData.getOrDefault(MekanismDataComponents.DRIVE_CONTENTS, DriveContents.EMPTY).loadItemMap(this::addTypeFromSaved);
+        driveData.getOrDefault(MekanismDataComponents.DRIVE_CONTENTS, DriveContents.EMPTY).loadItemMap(this::addTypeFromSaved, this::addUnknownFromSaved);
+        if (!unknownContents.isEmpty()) {
+            QIOGlobalItemLookup.instance().reportUnknown(unknownContents.keySet());
+            //Never less than what is in it, for drives that already hold more than they should
+            countCapacity = Math.max(itemCount, capacity.count() - unknownCount);
+            typeCapacity = Math.max(itemTypes, capacity.types() - unknownContents.size());
+        } else {
+            countCapacity = capacity.count();
+            typeCapacity = capacity.types();
+        }
         //TODO - 26.3: Re-evaluate this, theoretically as we just loaded this the metadata should be correct?
         // or was this to account for when a type is no longer valid?
         //QIODriveSlot slot = key.holder().getDriveSlots().get(key.driveSlot());
@@ -32,14 +51,24 @@ public class QIODriveData extends SnapshotJournal<QIODriveData.Snapshot> {
     }
 
     private void addTypeFromSaved(ItemResource itemType, long amount) {
-        if (!itemType.isEmpty() && amount > 0) {
-            //Only add the item if the item type is known. If it can't that means the mod adding the item was probably removed
-            //TODO: Eventually we may want to keep the UUID so that if the mod gets added back it exists again?
+        if (amount > 0) {
             itemMap.put(itemType, new StoredAmountJournal(itemType, amount));
             // update cached item count and type value
             itemTypes++;
             itemCount += amount;
         }
+    }
+
+    private void addUnknownFromSaved(UUID id, long amount) {
+        if (amount > 0) {
+            unknownContents.put(id, amount);
+            unknownCount += amount;
+        }
+    }
+
+    /// @return ids and amounts of the contents that we don't know the type of
+    public Object2LongMap<UUID> getUnknownContents() {
+        return Object2LongMaps.unmodifiable(unknownContents);
     }
 
     public long add(ItemResource type, long amount, TransactionContext transaction) {
@@ -133,15 +162,17 @@ public class QIODriveData extends SnapshotJournal<QIODriveData.Snapshot> {
     }
 
     private DriveMetadata asDriveMetadata() {
-        return new DriveMetadata(itemCount, itemTypes, capacity);
+        return new DriveMetadata(itemCount + unknownCount, itemTypes + unknownContents.size(), capacity);
     }
 
+    /// @return capacity for items, without what is taken up by contents that we don't know the type of
     public long getCountCapacity() {
-        return capacity.count();
+        return countCapacity;
     }
 
+    /// @return capacity for item types, without what is taken up by contents that we don't know the type of
     public int getTypeCapacity() {
-        return capacity.types();
+        return typeCapacity;
     }
 
     public long getTotalCount() {
