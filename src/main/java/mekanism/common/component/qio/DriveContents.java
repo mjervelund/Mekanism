@@ -38,19 +38,28 @@ public record DriveContents(Object2LongSortedMap<UUID> namedItemMap) {
     }
 
     public static DriveContents create(QIODriveData data) {
-        int itemTypes = data.getTotalTypes();
+        int itemTypes = data.getTotalTypes() + data.getUnknownContents().size();
         if (itemTypes == 0) {
             return EMPTY;
         }
         Object2LongSortedMap<UUID> namedItemMap = new Object2LongLinkedOpenHashMap<>(itemTypes);
         data.forDriveContents(namedItemMap, (itemMap, itemType, amount) -> itemMap.put(QIOGlobalItemLookup.instance().getOrTrackUUID(itemType), amount));
+        //Contents we don't know the type of stay in the drive
+        namedItemMap.putAll(data.getUnknownContents());
         return new DriveContents(namedItemMap);
     }
 
-    public void loadItemMap(ObjLongConsumer<ItemResource> consumer) {
+    /// @param consumer        Receives the stored types and their amounts
+    /// @param unknownConsumer Receives the ids and amounts of contents that we don't know the type of, for example because the mod that added the item was removed
+    public void loadItemMap(ObjLongConsumer<ItemResource> consumer, ObjLongConsumer<UUID> unknownConsumer) {
         for (ObjectIterator<Object2LongMap.Entry<UUID>> iterator = Object2LongMaps.fastIterator(namedItemMap); iterator.hasNext(); ) {
             Object2LongMap.Entry<UUID> entry = iterator.next();
-            consumer.accept(QIOGlobalItemLookup.instance().getTypeByUUID(entry.getKey()), entry.getLongValue());
+            ItemResource itemType = QIOGlobalItemLookup.instance().getTypeByUUID(entry.getKey());
+            if (itemType.isEmpty()) {
+                unknownConsumer.accept(entry.getKey(), entry.getLongValue());
+            } else {
+                consumer.accept(itemType, entry.getLongValue());
+            }
         }
     }
 
