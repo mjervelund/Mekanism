@@ -39,7 +39,7 @@ public class NeighbourSideTest {
 
     @GameTest
     @EmptyTemplate("3x4x3")
-    @TestHolder(description = "A fluid tank that ejects down onto a full tank does not push its fluid up into the tank above it (#8685).")
+    @TestHolder(description = "A full fluid tank that ejects down onto a full tank does not push its fluid up into the tank above it (#8685).")
     public static void testTankDoesNotPushUp(final MekGameTestHelper helper) {
         BlockPos bottom = new BlockPos(1, 1, 1), middle = bottom.above(), top = middle.above();
         FluidResource water = FluidResource.of(Fluids.WATER);
@@ -51,14 +51,16 @@ public class NeighbourSideTest {
                   TileEntityFluidTank full = helper.getBlockEntity(bottom, TileEntityFluidTank.class);
                   full.fluidTank.setContents(water, full.fluidTank.capacityAsInt(water), null);
                   TileEntityFluidTank ejecting = helper.getBlockEntity(middle, TileEntityFluidTank.class);
-                  ejecting.fluidTank.setContents(water, 5_000, null);
+                  //It has to be full: water that comes back up goes into this tank first, which nobody can see
+                  ejecting.fluidTank.setContents(water, ejecting.fluidTank.capacityAsInt(water), null);
                   ejecting.setActive(true);
               })
               .thenIdle(20)
               .thenExecute(() -> {
                   int above = helper.getBlockEntity(top, TileEntityFluidTank.class).fluidTank.amountAsInt();
                   int left = helper.getBlockEntity(middle, TileEntityFluidTank.class).fluidTank.amountAsInt();
-                  helper.assertTrue(above == 0 && left == 5_000, "Expected the water to stay in the middle tank, it has " + left + " and the top tank " + above);
+                  int capacity = helper.getBlockEntity(middle, TileEntityFluidTank.class).fluidTank.capacityAsInt(water);
+                  helper.assertTrue(above == 0 && left == capacity, "Expected the water to stay in the middle tank, it has " + left + " and the top tank " + above);
               }).thenSucceed();
     }
 }
