@@ -34,6 +34,7 @@ public abstract class TileEntityUpdateable extends BlockEntity implements ITileW
     private GlobalPos cachedCoord;
     private boolean cacheCoord;
     private long lastSave;
+    private int changeCount;
     private final long worldPositionLong;
     @Nullable
     private PathElement cachedProblemPath = null;
@@ -86,7 +87,13 @@ public abstract class TileEntityUpdateable extends BlockEntity implements ITileW
         setChanged(false);
     }
 
+    /// {@return a number that is different whenever something in this tile was marked as changed since the last time it was retrieved}
+    protected final int getChangeCount() {
+        return changeCount;
+    }
+
     protected void setChanged(boolean updateComparator) {
+        changeCount++;
         //Copy of the base impl of markDirty in TileEntity, except only updates comparator state when something changed
         // and if our block supports having a comparator signal, instead of always doing it
         if (level != null) {

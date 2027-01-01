@@ -213,6 +213,9 @@ public abstract class TileEntityFactory<RECIPE extends MekanismRecipe<?, ?, ?>> 
     @Override
     protected boolean onUpdateServer(ServerLevel level) {
         boolean sendUpdatePacket = super.onUpdateServer(level);
+        if (canSkipIdleCheck(level)) {
+            return sendUpdatePacket;
+        }
         energySlot.fillContainerOrConvert(null);
 
         handleSecondaryFuel();
@@ -257,7 +260,20 @@ public abstract class TileEntityFactory<RECIPE extends MekanismRecipe<?, ?, ?>> 
         setActive(isActive);
         //If none of the recipes are actively processing don't bother with any subtraction
         lastUsage = isActive ? prev - energyContainer.getAmountAsLong() : 0;
+        idleCheckDone(level, !isActive && areIdleProcessesRepeatable());
         return sendUpdatePacket;
+    }
+
+    private boolean areIdleProcessesRepeatable() {
+        if (sortingNeeded && isSorting()) {
+            return false;
+        }
+        for (FactoryRecipeCacheLookupMonitor<RECIPE> monitor : recipeCacheLookupMonitors) {
+            if (!monitor.isIdleRepeatable()) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /// Checks if the cached recipe (or recipe for current factory if the cache is out of date) can produce a specific output.

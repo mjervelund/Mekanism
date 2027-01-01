@@ -165,10 +165,14 @@ public class TileEntityChemicalDissolutionChamber extends TileEntityProgressMach
     @Override
     protected boolean onUpdateServer(ServerLevel level) {
         boolean sendUpdatePacket = super.onUpdateServer(level);
+        if (canSkipIdleCheck(level)) {
+            return sendUpdatePacket;
+        }
         energySlot.fillContainerOrConvert(null);
         gasInputSlot.fillTankOrConvert(null);
         outputSlot.drainTankIntoSlot(null);
         recipeCacheLookupMonitor.updateAndProcess(level.registryAccess());
+        idleCheckDone(level, recipeCacheLookupMonitor.isIdleRepeatable());
         return sendUpdatePacket;
     }
 

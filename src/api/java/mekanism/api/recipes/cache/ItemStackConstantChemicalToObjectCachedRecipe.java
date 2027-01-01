@@ -121,6 +121,12 @@ public class ItemStackConstantChemicalToObjectCachedRecipe<OUTPUT, RECIPE extend
     }
 
     @Override
+    public boolean isIdleRepeatable() {
+        //The usage multiplier may be random, so a try that failed due to not having enough of the chemical can succeed the next time without anything having changed
+        return isPausedForErrors() || !isInputValid();
+    }
+
+    @Override
     protected boolean useResources(int operations, TransactionContext transaction) {
         if (!super.useResources(operations, transaction)) {
             return false;
