@@ -53,7 +53,8 @@ public record PacketDropperUse(DropperAction action, TankType tankType, int tank
 
     @Override
     public void handle(IPayloadContext context) {
-        if (tankId >= 0 && context.player() instanceof ServerPlayer player && player.containerMenu instanceof MekanismTileContainer<?> mekTileContainer) {
+        if (tankId >= 0 && context.player() instanceof ServerPlayer player && player.containerMenu instanceof MekanismTileContainer<?> mekTileContainer &&
+            mekTileContainer.stillValid(player)) {
             ItemAccess itemAccess = ItemAccess.forPlayerCursor(player, mekTileContainer);
             ItemResource itemResource = itemAccess.getResource();
             if (!itemResource.isEmpty() && itemResource.getItem() instanceof ItemGaugeDropper) {
