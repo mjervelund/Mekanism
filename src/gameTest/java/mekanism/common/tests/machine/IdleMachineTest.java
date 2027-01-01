@@ -1,16 +1,21 @@
 package mekanism.common.tests.machine;
 
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
+import mekanism.api.chemical.Chemical;
 import mekanism.api.chemical.ChemicalIds;
 import mekanism.api.chemical.ChemicalResource;
 import mekanism.api.chemical.IChemicalTank;
 import mekanism.api.fluid.IFluidTank;
 import mekanism.api.inventory.IInventorySlot;
 import mekanism.api.upgrade.UpgradeIds;
+import mekanism.common.config.MekanismConfig;
 import mekanism.common.content.blocktype.FactoryType;
+import mekanism.common.inventory.slot.FactoryInputInventorySlot;
 import mekanism.common.inventory.slot.InputInventorySlot;
 import mekanism.common.registries.MekanismBlocks;
 import mekanism.common.tests.helpers.MekGameTestHelper;
@@ -22,6 +27,7 @@ import mekanism.common.tile.machine.TileEntityChemicalDissolutionChamber;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.Items;
@@ -35,6 +41,7 @@ import net.neoforged.testframework.annotation.ForEachTest;
 import net.neoforged.testframework.annotation.TestHolder;
 import net.neoforged.testframework.gametest.GameTest;
 import net.neoforged.testframework.gametest.StructureTemplateBuilder;
+import org.jspecify.annotations.Nullable;
 
 /// Machines leave out their recipe checks while they are idle and nothing changes. That must not be visible: two machines get the same random changes at the same time, one of
 /// them is marked as changed every tick, so that it never leaves out anything. Everything they save has to be the same after every tick.
@@ -42,7 +49,6 @@ import net.neoforged.testframework.gametest.StructureTemplateBuilder;
 public class IdleMachineTest {
 
     private static final int TICKS = 1_500;
-    private static final BlockPos AWAKE = new BlockPos(0, 1, 0), NORMAL = new BlockPos(4, 1, 0);
 
     @GameTest(timeoutTicks = TICKS + 100)
     @TestHolder(description = "A smelting factory that leaves out idle checks does the same in every tick as one that does not.")
@@ -130,72 +136,247 @@ public class IdleMachineTest {
         });
     }
 
+    @GameTest(timeoutTicks = TICKS + 100)
+    @TestHolder(description = "Enriching factories of all tiers that leave out idle checks do the same in every tick as ones that do not.")
+    public static void enrichingFactories(final DynamicTest test) {
+        compareFactories(test, FactoryType.ENRICHING, List.of(Items.RAW_IRON, Items.REDSTONE, Items.RAW_GOLD), null, null);
+    }
+
+    @GameTest(timeoutTicks = TICKS + 100)
+    @TestHolder(description = "Crushing factories of all tiers that leave out idle checks do the same in every tick as ones that do not.")
+    public static void crushingFactories(final DynamicTest test) {
+        compareFactories(test, FactoryType.CRUSHING, List.of(Items.COBBLESTONE, Items.IRON_INGOT, Items.GRAVEL), null, null);
+    }
+
+    @GameTest(timeoutTicks = TICKS + 100)
+    @TestHolder(description = "Smelting factories of all tiers that leave out idle checks do the same in every tick as ones that do not.")
+    public static void smeltingFactories(final DynamicTest test) {
+        compareFactories(test, FactoryType.SMELTING, List.of(Items.RAW_IRON, Items.RAW_GOLD, Items.IRON_INGOT), null, null);
+    }
+
+    @GameTest(timeoutTicks = TICKS + 100)
+    @TestHolder(description = "Compressing factories of all tiers that leave out idle checks do the same in every tick as ones that do not.")
+    public static void compressingFactories(final DynamicTest test) {
+        compareFactories(test, FactoryType.COMPRESSING, List.of(Items.GLOWSTONE_DUST, Items.IRON_INGOT), List.of(ChemicalIds.OSMIUM, ChemicalIds.OXYGEN), null);
+    }
+
+    @GameTest(timeoutTicks = TICKS + 100)
+    @TestHolder(description = "Combining factories of all tiers that leave out idle checks do the same in every tick as ones that do not.")
+    public static void combiningFactories(final DynamicTest test) {
+        compareFactories(test, FactoryType.COMBINING, List.of(Items.DYE.blue(), Items.DYE.green(), Items.DYE.gray()), null, Items.DYE.white());
+    }
+
+    @GameTest(timeoutTicks = TICKS + 100)
+    @TestHolder(description = "Purifying factories of all tiers that leave out idle checks do the same in every tick as ones that do not.")
+    public static void purifyingFactories(final DynamicTest test) {
+        compareFactories(test, FactoryType.PURIFYING, List.of(Items.RAW_IRON, Items.RAW_GOLD, Items.IRON_INGOT), List.of(ChemicalIds.OXYGEN, ChemicalIds.OSMIUM), null);
+    }
+
+    @GameTest(timeoutTicks = TICKS + 100)
+    @TestHolder(description = "Injecting factories of all tiers that leave out idle checks do the same in every tick as ones that do not.")
+    public static void injectingFactories(final DynamicTest test) {
+        compareFactories(test, FactoryType.INJECTING, List.of(Items.BRICK, Items.RAW_IRON, Items.RAW_GOLD), List.of(ChemicalIds.WATER_VAPOR, ChemicalIds.HYDROGEN_CHLORIDE), null);
+    }
+
+    @GameTest(timeoutTicks = TICKS + 100)
+    @TestHolder(description = "Infusing factories of all tiers that leave out idle checks do the same in every tick as ones that do not.")
+    public static void infusingFactories(final DynamicTest test) {
+        compareFactories(test, FactoryType.INFUSING, List.of(Items.SAND, Items.IRON_INGOT, Items.DIRT), List.of(ChemicalIds.BIO, ChemicalIds.CARBON), null);
+    }
+
+    @GameTest(timeoutTicks = TICKS + 100)
+    @TestHolder(description = "Sawing factories of all tiers that leave out idle checks do the same in every tick as ones that do not.")
+    public static void sawingFactories(final DynamicTest test) {
+        //Only what always gives its second output, or has none. Otherwise it is a random draw
+        compareFactories(test, FactoryType.SAWING, List.of(Items.BOOKSHELF, Items.CHEST, Items.ITEM_FRAME, Items.IRON_INGOT), null, null);
+    }
+
+    private static void compareFactories(DynamicTest test, FactoryType type, List<Item> inputs, @Nullable List<ResourceKey<Chemical>> chemicals, @Nullable Item extra) {
+        List<Supplier<BlockState>> machines = FactoryTier.VALUES.stream().<Supplier<BlockState>>map(tier -> () -> MekanismBlocks.getFactory(tier, type).defaultState()).toList();
+        //Random usage of the chemical would make two factories differ on their own
+        boolean constantUsage = type == FactoryType.PURIFYING || type == FactoryType.INJECTING;
+        compare(test, machines, constantUsage, tile -> {
+            for (IInventorySlot slot : tile.getInventorySlots()) {
+                if (slot instanceof FactoryInputInventorySlot) {
+                    //Some recipes need three. Not many more than that, so that the machine runs out and has to start again
+                    slot.setContents(ItemResource.of(inputs.getFirst()), 4, null);
+                } else if (extra != null && slot instanceof InputInventorySlot) {
+                    slot.setContents(ItemResource.of(extra), 64, null);
+                } else {
+                    slot.setContents(slot.stackHelper().empty(), null);
+                }
+            }
+            if (chemicals != null) {
+                setChemical(tile, chemicals.getFirst(), Integer.MAX_VALUE);
+            }
+        }, (tile, random) -> {
+            if (random.nextInt(8) == 0) {
+                ((TileEntityFactory<?>) tile).toggleSorting();
+            } else if (chemicals != null && random.nextInt(3) == 0) {
+                switch (random.nextInt(4)) {
+                    case 0 -> {
+                        IChemicalTank tank = tile.getChemicalTanks().getFirst();
+                        tank.setContents(tank.stackHelper().empty(), null);
+                    }
+                    case 1 -> setChemical(tile, chemicals.getFirst(), 1 + random.nextInt(20));
+                    case 2 -> setChemical(tile, chemicals.getLast(), 200);
+                    default -> setChemical(tile, chemicals.getFirst(), 200);
+                }
+            } else {
+                List<IInventorySlot> slots = tile.getInventorySlots();
+                IInventorySlot slot = slots.get(random.nextInt(slots.size()));
+                if (random.nextInt(3) == 0) {
+                    slot.setContents(slot.stackHelper().empty(), null);
+                } else {
+                    Item item = extra != null && !(slot instanceof FactoryInputInventorySlot) ? extra : inputs.get(random.nextInt(inputs.size()));
+                    slot.setContents(ItemResource.of(item), 1 + random.nextInt(4), null);
+                }
+            }
+        });
+    }
+
+    private static void setChemical(TileEntityMekanism tile, ResourceKey<Chemical> chemical, int amount) {
+        IChemicalTank tank = tile.getChemicalTanks().getFirst();
+        ChemicalResource resource = ChemicalResource.of(Objects.requireNonNull(tile.getLevel()).registryAccess().getOrThrow(chemical));
+        tank.setContents(resource, Math.min(amount, tank.capacityAsLong(resource)), null);
+    }
+
     private static void compare(DynamicTest test, Supplier<BlockState> machine, Consumer<TileEntityMekanism> work, BiConsumer<TileEntityMekanism, RandomSource> event) {
-        test.registerGameTestTemplate(() -> StructureTemplateBuilder.withSize(5, 2, 1)
-              .set(0, 0, 0, Blocks.STONE.defaultBlockState())
-              .set(4, 0, 0, Blocks.STONE.defaultBlockState())
-              .set(0, 1, 0, machine.get())
-              .set(4, 1, 0, machine.get())
-        );
+        compare(test, List.of(machine), false, work, event);
+    }
+
+    private static void compare(DynamicTest test, List<Supplier<BlockState>> machines, boolean constantUsage, Consumer<TileEntityMekanism> work,
+          BiConsumer<TileEntityMekanism, RandomSource> event) {
+        test.registerGameTestTemplate(() -> {
+            StructureTemplateBuilder builder = StructureTemplateBuilder.withSize(5, 2, 2 * machines.size() - 1);
+            for (int i = 0; i < machines.size(); i++) {
+                builder.set(0, 0, 2 * i, Blocks.STONE.defaultBlockState()).set(4, 0, 2 * i, Blocks.STONE.defaultBlockState());
+            }
+            return builder;
+        });
         test.onGameTest(MekGameTestHelper.class, helper -> {
-            long seed = helper.getLevel().getRandom().nextLong();
-            RandomSource random = RandomSource.create(seed);
-            RegistryAccess registries = helper.getLevel().registryAccess();
-            int[] state = new int[3];//next event, ticks at work, events
-            //The buffer of a machine only lasts for a few ticks. With power it is filled every tick, which is no change while it is full
-            boolean[] powered = {true};
-            helper.onEachTick(() -> {
-                TileEntityMekanism awake = helper.getBlockEntity(AWAKE, TileEntityMekanism.class);
-                TileEntityMekanism normal = helper.getBlockEntity(NORMAL, TileEntityMekanism.class);
-                CompoundTag expected = awake.saveWithoutMetadata(registries), actual = normal.saveWithoutMetadata(registries);
-                if (!expected.equals(actual) || awake.getActive() != normal.getActive()) {
-                    helper.fail("Different after event " + state[2] + ", seed " + seed + ": expected active " + awake.getActive() + " " + expected + " but got " + normal.getActive() + " " + actual);
+            List<Twins> all = new ArrayList<>();
+            withUsage(constantUsage, () -> {
+                for (int i = 0; i < machines.size(); i++) {
+                    all.add(new Twins(helper, new BlockPos(0, 1, 2 * i), new BlockPos(4, 1, 2 * i), machines.get(i).get(), work, event));
                 }
-                if (awake.getActive()) {
-                    state[1]++;
-                }
-                if (--state[0] <= 0) {
-                    //Mostly short waits, sometimes long enough for the regular check after some time
-                    state[0] = 1 + random.nextInt(random.nextInt(5) == 0 ? 250 : 25);
-                    boolean startWork = state[2] == 0 || random.nextInt(6) == 0;
-                    if (state[2]++ == 0) {
-                        state[0] = 100;
-                    }
-                    long eventSeed = random.nextLong();
-                    for (BlockPos pos : List.of(AWAKE, NORMAL)) {
-                        TileEntityMekanism tile = helper.getBlockEntity(pos, TileEntityMekanism.class);
-                        if (startWork) {
-                            //Random changes alone often leave a machine that can't do anything for the rest of the test
-                            tile.setControlType(RedstoneControl.DISABLED);
-                            powered[0] = true;
-                            work.accept(tile);
-                            continue;
-                        }
-                        RandomSource eventRandom = RandomSource.create(eventSeed);
-                        switch (eventRandom.nextInt(10)) {
-                            case 0 -> {
-                                powered[0] = false;
-                                tile.getEnergyContainer().setEnergy(eventRandom.nextBoolean() ? 0 : eventRandom.nextInt(2_000), null);
-                            }
-                            case 1 -> tile.setControlType(eventRandom.nextBoolean() ? RedstoneControl.DISABLED : RedstoneControl.HIGH);
-                            case 2 -> helper.setBlock(pos.below(), eventRandom.nextBoolean() ? Blocks.REDSTONE_BLOCK : Blocks.STONE);
-                            case 3 -> tile.getComponent().addUpgrades(registries, registries.getOrThrow(eventRandom.nextBoolean() ? UpgradeIds.SPEED : UpgradeIds.ENERGY), 1);
-                            case 4, 5 -> powered[0] = true;
-                            default -> event.accept(tile, eventRandom);
-                        }
-                    }
-                }
-                if (powered[0]) {
-                    fillEnergy(awake);
-                    fillEnergy(normal);
-                }
-                awake.markForSave();
             });
+            helper.onEachTick(() -> withUsage(constantUsage, () -> all.forEach(Twins::tick)));
             helper.runAfterDelay(TICKS, () -> {
-                helper.assertTrue(state[1] > TICKS / 20, "Machines hardly worked, the test shows nothing: " + state[1] + " ticks, seed " + seed);
+                int ticksActive = all.stream().mapToInt(twins -> twins.ticksActive).sum();
+                helper.assertTrue(ticksActive > all.size() * TICKS / 20, all + " hardly worked, the test shows nothing: " + ticksActive + " ticks");
+                int starts = all.stream().mapToInt(twins -> twins.starts).sum();
+                helper.assertTrue(starts > all.size(), all + " only started to work " + starts + " times, the test shows nothing");
+                //Machines that go on working mark their chunk as changed, which the save tests in later batches would see
+                all.forEach(twins -> twins.positions.forEach(pos -> helper.setBlock(pos, Blocks.AIR)));
+                all.clear();
                 helper.succeed();
             });
         });
+    }
+
+    /// Machines look at this setting when they are created and when their upgrades change
+    private static void withUsage(boolean constant, Runnable action) {
+        boolean randomized = MekanismConfig.usage.randomizedConsumption.get();
+        if (constant) {
+            MekanismConfig.usage.randomizedConsumption.set(false);
+        }
+        try {
+            action.run();
+        } finally {
+            if (constant) {
+                MekanismConfig.usage.randomizedConsumption.set(randomized);
+            }
+        }
+    }
+
+    /// Two machines that get the same changes. The first one is kept awake
+    private static class Twins {
+
+        private final MekGameTestHelper helper;
+        private final List<BlockPos> positions;
+        private final BlockState machine;
+        private final Consumer<TileEntityMekanism> work;
+        private final BiConsumer<TileEntityMekanism, RandomSource> event;
+        private final long seed;
+        private final RandomSource random;
+        //The buffer of a machine only lasts for a few ticks. With power it is filled every tick, which is no change while it is full
+        private boolean powered = true;
+        private boolean wasActive;
+        private int untilEvent, events, ticksActive, starts;
+
+        private Twins(MekGameTestHelper helper, BlockPos awake, BlockPos normal, BlockState machine, Consumer<TileEntityMekanism> work,
+              BiConsumer<TileEntityMekanism, RandomSource> event) {
+            this.helper = helper;
+            this.positions = List.of(awake, normal);
+            this.machine = machine;
+            this.work = work;
+            this.event = event;
+            seed = helper.getLevel().getRandom().nextLong();
+            random = RandomSource.create(seed);
+            for (BlockPos pos : positions) {
+                helper.setBlock(pos, machine);
+            }
+        }
+
+        private void tick() {
+            RegistryAccess registries = helper.getLevel().registryAccess();
+            TileEntityMekanism awake = helper.getBlockEntity(positions.getFirst(), TileEntityMekanism.class);
+            TileEntityMekanism normal = helper.getBlockEntity(positions.getLast(), TileEntityMekanism.class);
+            CompoundTag expected = awake.saveWithoutMetadata(registries), actual = normal.saveWithoutMetadata(registries);
+            if (!expected.equals(actual) || awake.getActive() != normal.getActive()) {
+                helper.fail(this + " is different: expected active " + awake.getActive() + " " + expected + " but got " + normal.getActive() + " " + actual);
+            }
+            if (awake.getActive()) {
+                ticksActive++;
+                if (!wasActive) {
+                    starts++;
+                }
+            }
+            wasActive = awake.getActive();
+            if (--untilEvent <= 0) {
+                //Mostly short waits, sometimes long enough for the regular check after some time
+                untilEvent = events == 0 ? 100 : 1 + random.nextInt(random.nextInt(5) == 0 ? 250 : 25);
+                //Random changes alone often leave a machine that can't do anything for the rest of the test
+                boolean startWork = events == 0 || random.nextInt(4) == 0;
+                events++;
+                long eventSeed = random.nextLong();
+                for (BlockPos pos : positions) {
+                    change(pos, startWork, RandomSource.create(eventSeed), registries);
+                }
+            }
+            if (powered) {
+                fillEnergy(awake);
+                fillEnergy(normal);
+            }
+            awake.markForSave();
+        }
+
+        private void change(BlockPos pos, boolean startWork, RandomSource random, RegistryAccess registries) {
+            TileEntityMekanism tile = helper.getBlockEntity(pos, TileEntityMekanism.class);
+            if (startWork) {
+                tile.setControlType(RedstoneControl.DISABLED);
+                powered = true;
+                work.accept(tile);
+                return;
+            }
+            switch (random.nextInt(10)) {
+                case 0 -> {
+                    powered = false;
+                    tile.getEnergyContainer().setEnergy(random.nextBoolean() ? 0 : random.nextInt(2_000), null);
+                }
+                case 1 -> tile.setControlType(random.nextBoolean() ? RedstoneControl.DISABLED : RedstoneControl.HIGH);
+                case 2 -> helper.setBlock(pos.below(), random.nextBoolean() ? Blocks.REDSTONE_BLOCK : Blocks.STONE);
+                case 3 -> tile.getComponent().addUpgrades(registries, registries.getOrThrow(random.nextBoolean() ? UpgradeIds.SPEED : UpgradeIds.ENERGY), 1);
+                case 4, 5 -> powered = true;
+                default -> event.accept(tile, random);
+            }
+        }
+
+        @Override
+        public String toString() {
+            return machine.getBlock().getDescriptionId() + " after event " + events + ", seed " + seed;
+        }
     }
 
     private static void fillEnergy(TileEntityMekanism tile) {
@@ -210,7 +391,7 @@ public class IdleMachineTest {
     private static void itemWork(TileEntityMekanism tile) {
         for (IInventorySlot slot : tile.getInventorySlots()) {
             if (slot instanceof InputInventorySlot) {
-                slot.setContents(ItemResource.of(Items.RAW_IRON), 16, null);
+                slot.setContents(ItemResource.of(Items.RAW_IRON), 2, null);
             } else {
                 slot.setContents(slot.stackHelper().empty(), null);
             }
@@ -229,7 +410,7 @@ public class IdleMachineTest {
                 case 1 -> Items.RAW_GOLD;
                 default -> Items.RAW_IRON;
             };
-            slot.setContents(ItemResource.of(item), 1 + random.nextInt(64), null);
+            slot.setContents(ItemResource.of(item), random.nextInt(4) == 0 ? 64 : 1 + random.nextInt(3), null);
         }
     }
 }
