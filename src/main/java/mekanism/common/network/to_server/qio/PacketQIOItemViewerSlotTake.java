@@ -33,7 +33,7 @@ public record PacketQIOItemViewerSlotTake(UUID typeUUID, int count) implements I
 
     @Override
     public void handle(IPayloadContext context) {
-        if (context.player().containerMenu instanceof QIOItemViewerContainer container) {
+        if (context.player().containerMenu instanceof QIOItemViewerContainer container && container.stillValid(context.player())) {
             QIOFrequency freq = container.getFrequency();
             if (freq != null) {
                 ItemResource itemType = QIOGlobalItemLookup.instance().getTypeByUUID(typeUUID);
